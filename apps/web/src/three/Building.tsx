@@ -1,8 +1,11 @@
+import { REALISTIC } from "./realistic";
 import { FLOOR_BOUNDS, LOBBY, ELEVATOR_WIDTH, elevatorDoor, floorInfo, type FloorNumber } from "@mmivf/shared";
 import { useFrame } from "@react-three/fiber";
-import { useMemo, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
 import * as THREE from "three";
 import { LIVE } from "./StaticBatch";
+import { Leaves } from "./foliage";
+import { Surface, tileNormalMap } from "./surfaces";
 import { useLabelTexture } from "./textures";
 
 /** Brand palette for the 3D world (mashmoshem.co.id green #435c10 + amber accent #fbbc34). */
@@ -120,8 +123,8 @@ export function Shell({
   }, [hole]);
   return (
     <group>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[cx, 0, cz]} geometry={floorGeometry} receiveShadow>
-        <meshStandardMaterial map={tex} roughness={0.35} metalness={0.05} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[cx, 0, cz]} geometry={floorGeometry}>
+        <meshStandardMaterial map={tex} normalMap={tileNormalMap(repeat, (repeat * D) / W)} roughness={0.35} metalness={0.05} />
       </mesh>
       {/* north wall (optionally split around an atrium opening) */}
       {(northGap
@@ -133,14 +136,14 @@ export function Shell({
       ).map((seg) => (
         <mesh key={seg.minX} position={[(seg.minX + seg.maxX) / 2, WALL_HEIGHT / 2, FLOOR_BOUNDS.minZ - 0.25]}>
           <boxGeometry args={[seg.maxX - seg.minX, WALL_HEIGHT, 0.5]} />
-          <meshStandardMaterial color={accentWall ?? wall} roughness={0.9} />
+          <Surface kind="plaster" color={accentWall ?? wall} roughness={0.9} />
         </mesh>
       ))}
       {/* side walls */}
       {[FLOOR_BOUNDS.minX - 0.25, FLOOR_BOUNDS.maxX + 0.25].map((x) => (
         <mesh key={x} position={[x, WALL_HEIGHT / 2, cz]}>
           <boxGeometry args={[0.5, WALL_HEIGHT, D + 1]} />
-          <meshStandardMaterial color={wall} roughness={0.9} />
+          <Surface kind="plaster" color={wall} roughness={0.9} />
         </mesh>
       ))}
       {/* skirting (split with the wall so no gold line floats across the opening) */}
@@ -276,7 +279,7 @@ export function Elevator({ floor, selfPos }: { floor: FloorNumber; selfPos: RefO
         {[left, right].map((ref, i) => (
           <mesh key={i} userData={LIVE} ref={ref} position={[i === 0 ? -half : half, 1.67, 0.08]}>
             <boxGeometry args={[width / 2 - 0.008, height, 0.04]} />
-            <meshStandardMaterial color="#333c39" metalness={0.4} roughness={0.28} />
+            <meshStandardMaterial color={REALISTIC ? "#9a9e9b" : "#333c39"} metalness={REALISTIC ? 0.95 : 0.4} roughness={0.28} />
           </mesh>
         ))}
         <Sign text="1" position={[-1.06, 2.9, 0.05]} width={0.2} height={0.3} color="#282c27" px={160} />
@@ -293,10 +296,11 @@ export function Elevator({ floor, selfPos }: { floor: FloorNumber; selfPos: RefO
   }
   return (
     <group position={[door.x, 0, door.z + 0.02]}>
-      <mesh position={[0, 1.35, -0.04]}>
+      <mesh position={[0, 1.35, -0.012]}>
         <planeGeometry args={[ELEVATOR_WIDTH - 0.1, 2.7]} />
         <meshStandardMaterial color="#6b5f55" emissive="#ffe8cf" emissiveIntensity={1.1} />
       </mesh>
+      {REALISTIC && <LiftCabin />}
       {[left, right].map((ref, i) => (
         <mesh key={i} userData={LIVE} ref={ref} position={[i === 0 ? -half : half, 1.35, 0.03]}>
           <boxGeometry args={[ELEVATOR_WIDTH / 2, 2.7, 0.05]} />
@@ -328,6 +332,52 @@ export function Elevator({ floor, selfPos }: { floor: FloorNumber; selfPos: RefO
       </mesh>
     </group>
   );
+}
+
+/** Realistic look: the steel cabin behind the doors, painted in perspective on one plane. */
+function LiftCabin() {
+  const map = useMemo(() => {
+    const W = 256, H = 384, c = document.createElement("canvas");
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext("2d")!;
+    const face = (points: readonly (readonly [number, number])[], from: string, to: string, x0: number, y0: number, x1: number, y1: number) => {
+      const g = ctx.createLinearGradient(x0, y0, x1, y1);
+      g.addColorStop(0, from);
+      g.addColorStop(1, to);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      points.forEach(([x, y]) => ctx.lineTo(x, y));
+      ctx.fill();
+    };
+    const l = 42, r = W - 42, t = 40, b = H - 62;
+    face([[0, 0], [W, 0], [r, t], [l, t]], "#e9e6de", "#c9c6bf", 0, 0, 0, t);
+    face([[0, H], [W, H], [r, b], [l, b]], "#4b4a48", "#6d6b67", 0, H, 0, b);
+    face([[0, 0], [l, t], [l, b], [0, H]], "#8d8f90", "#b4b6b6", 0, 0, l, 0);
+    face([[W, 0], [r, t], [r, b], [W, H]], "#8d8f90", "#b4b6b6", W, 0, r, 0);
+    face([[l, t], [r, t], [r, b], [l, b]], "#d2d2ce", "#a3a4a3", 0, t, 0, b);
+    ctx.fillStyle = "#fffaf0";
+    ctx.beginPath();
+    ([[70, 10], [186, 10], [176, 30], [80, 30]] as const).forEach(([x, y]) => ctx.lineTo(x, y));
+    ctx.fill();
+    // panel joints and the handrail
+    ctx.strokeStyle = "rgba(60,62,63,.45)";
+    ctx.lineWidth = 1.5;
+    for (const x of [l + (r - l) / 3, l + ((r - l) * 2) / 3]) { ctx.beginPath(); ctx.moveTo(x, t); ctx.lineTo(x, b); ctx.stroke(); }
+    ctx.strokeStyle = "#5c5f60";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(6, 262);
+    ctx.lineTo(l + 6, 226);
+    ctx.lineTo(r - 6, 226);
+    ctx.lineTo(W - 6, 262);
+    ctx.stroke();
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }, []);
+  useEffect(() => () => map.dispose(), [map]);
+  return <mesh position={[0, 1.35, 0]} userData={LIVE}><planeGeometry args={[ELEVATOR_WIDTH - 0.1, 2.7]} /><meshBasicMaterial map={map} /></mesh>;
 }
 
 export type BottleKind = "pump" | "jar" | "tube" | "dropper" | "spray";
@@ -394,7 +444,7 @@ export function Bottle({ kind, color, cap = PALETTE.gold, position, scale = 1 }:
   );
 }
 
-/** Potted plant (a few low-poly leaves). */
+/** Potted plant: dark cores inside clumps of cut-out leaves. */
 export function Plant({ position, scale = 1, pot = PALETTE.cream }: { position: [number, number, number]; scale?: number; pot?: string }) {
   return (
     <group position={position} scale={scale}>
@@ -404,9 +454,20 @@ export function Plant({ position, scale = 1, pot = PALETTE.cream }: { position: 
       </mesh>
       {[0, 1, 2, 3, 4].map((i) => (
         <mesh key={i} position={[Math.cos(i * 1.3) * 0.12, 0.75 + (i % 2) * 0.2, Math.sin(i * 1.3) * 0.12]} rotation={[0.3 * Math.cos(i), i, 0.3 * Math.sin(i)]}>
-          <icosahedronGeometry args={[0.28 - i * 0.02, 0]} />
-          <meshStandardMaterial color={i % 2 ? "#5f8f58" : "#76a86a"} flatShading roughness={0.8} />
+          <icosahedronGeometry args={[0.2 - i * 0.015, 0]} />
+          <meshStandardMaterial color="#3f6640" flatShading roughness={0.9} />
         </mesh>
+      ))}
+      {[0, 1, 2, 3, 4].map((i) => (
+        <Leaves
+          key={`leaves:${i}`}
+          position={[Math.cos(i * 1.3) * 0.12, 0.75 + (i % 2) * 0.2, Math.sin(i * 1.3) * 0.12]}
+          radius={[0.22, 0.22, 0.22]}
+          count={12}
+          size={0.3}
+          seed={i + 3}
+          color={i % 2 ? "#6fa566" : "#8cc47c"}
+        />
       ))}
     </group>
   );

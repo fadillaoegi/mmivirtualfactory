@@ -2,6 +2,8 @@ import { PLAYER_RADIUS, type Bounds, type Layout, type Obstacle, type Vec2 } fro
 
 /** Speed the client walks at. */
 export const WALK_SPEED = 4.2;
+/** Unhurried pace of the realistic look, where guests only run on purpose. */
+export const STROLL_SPEED = 1.9;
 /** Highest sustained speed the server accepts (headroom over WALK_SPEED for jitter). */
 export const MAX_SPEED = 5.2;
 /** Largest distance a burst of moves may cover at once (absorbs bunched packets). */

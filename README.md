@@ -62,7 +62,7 @@ Buka http://localhost:5390. Buka jendela private/profil browser lain untuk melih
 
 ```sh
 pnpm typecheck
-pnpm test         # 24 shared + 20 integration server + 7 lifecycle client (butuh pnpm db:up)
+pnpm test         # 26 shared + 21 integration server + 7 lifecycle client (butuh pnpm db:up)
 pnpm test:web     # lifecycle media/signaling dengan perangkat tiruan, tanpa browser
 pnpm build
 pnpm start        # production build di :2690

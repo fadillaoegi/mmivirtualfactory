@@ -1,13 +1,19 @@
 import { COLORS, SKINS, type Look } from "@mmivf/shared";
-import { useFrame } from "@react-three/fiber";
-import { useRef, type RefObject } from "react";
+import { lazy, Suspense, type RefObject } from "react";
 import * as THREE from "three";
-import { LIVE, StaticBatch } from "./StaticBatch";
+import { rig, SkinnedRig } from "./SkinnedRig";
 import { Headset } from "./Headset";
+import { REALISTIC } from "./realistic";
+
+const Human = lazy(() => import("./Human"));
+// Start downloading right away, while the guest is still on the check-in page.
+if (REALISTIC) void import("./Human").then((m) => m.preload(["woman-hijab"]));
 
 /** Mutable motion info written by whoever moves the avatar (0 = idle, 1 = full walk). */
 export interface Motion {
   speed: number;
+  /** Raises a hand and waves while true and standing still. */
+  wave?: boolean;
 }
 
 const HAIR = "#2b1d16";
@@ -52,7 +58,7 @@ function TaperedBody({ top, bottom, height, depth, color, position }: {
   return (
     <group position={position} scale={[1, 1, depth / top]}>
       <mesh rotation={[0, Math.PI / 4, 0]}>
-        <cylinderGeometry args={[top / Math.SQRT2, bottom / Math.SQRT2, height, 4]} />
+        <cylinderGeometry args={[top / Math.SQRT2, bottom / Math.SQRT2, height, 4, 8]} />
         <Mat color={color} />
       </mesh>
     </group>
@@ -88,10 +94,13 @@ function Hair({ look }: { look: Look }) {
               <sphereGeometry args={[0.26, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2]} />
               <Mat color={HAIR} />
             </mesh>
-            <mesh position={[-0.025, 0.22, 0.055]} rotation={[0.08, -0.12, -0.14]}>
-              <boxGeometry args={[0.38, 0.12, 0.25]} />
-              <Mat color={HAIR} />
-            </mesh>
+            {/* the quiff would poke through headgear */}
+            {look.accessory !== "hardhat" && look.accessory !== "hairnet" && (
+              <mesh position={[-0.025, 0.22, 0.055]} rotation={[0.08, -0.12, -0.14]}>
+                <boxGeometry args={[0.38, 0.12, 0.25]} />
+                <Mat color={HAIR} />
+              </mesh>
+            )}
             {[-0.235, 0.235].map((x) => (
               <mesh key={x} position={[x, 0.025, -0.015]}>
                 <boxGeometry args={[0.04, 0.12, 0.14]} />
@@ -223,13 +232,36 @@ function Accessory({ look }: { look: Look }) {
   }
 }
 
-export function Avatar({ look, motion, seated = false, seatHeight = 0.48 }: { look: Look; motion?: RefObject<Motion>; seated?: boolean; seatHeight?: number }) {
-  const root = useRef<THREE.Group>(null);
-  const legL = useRef<THREE.Group>(null);
-  const legR = useRef<THREE.Group>(null);
-  const armL = useRef<THREE.Group>(null);
-  const armR = useRef<THREE.Group>(null);
-  const phase = useRef(Math.random() * 10);
+interface AvatarProps {
+  look: Look;
+  motion?: RefObject<Motion>;
+  seated?: boolean;
+  seatHeight?: number;
+}
+
+export function Avatar(props: AvatarProps) {
+  if (!REALISTIC) return <BlockAvatar {...props} />;
+  return (
+    <>
+      <ContactShadow />
+      <Suspense fallback={null}>
+        <Human look={props.look} motion={props.motion} seated={props.seated ?? false} seatHeight={props.seatHeight ?? 0.48} />
+      </Suspense>
+    </>
+  );
+}
+
+/** Soft contact shadow under the feet, on top of the real-time shadow. */
+function ContactShadow() {
+  return (
+    <mesh position={[0, 0.01, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+      <circleGeometry args={[0.36, 16]} />
+      <meshBasicMaterial color="#000000" transparent opacity={0.18} depthWrite={false} />
+    </mesh>
+  );
+}
+
+function BlockAvatar({ look, motion, seated = false, seatHeight = 0.48 }: AvatarProps) {
   const skin = SKINS[look.skin];
   const c = outfitColors(look);
   // Distinct male geometry is shared by the creator, local/remote players and male guides.
@@ -237,74 +269,46 @@ export function Avatar({ look, motion, seated = false, seatHeight = 0.48 }: { lo
   const armX = male ? 0.34 : 0.29;
   const legX = male ? 0.115 : 0.1;
   const shortSleeves = male && (look.outfit === "casual" || look.outfit === "apron");
-  const lowerLeg = seated ? Math.max(0.32, seatHeight / (male ? 1.04 : 1) - 0.06) : 0.36;
-
-  useFrame((state, dt) => {
-    const speed = seated ? 0 : motion?.current?.speed ?? 0;
-    phase.current += Math.min(dt, 0.1) * (2 + speed * 9);
-    const swing = Math.sin(phase.current) * 0.7 * speed;
-    if (legL.current) legL.current.rotation.x = seated ? -Math.PI / 2 : swing;
-    if (legR.current) legR.current.rotation.x = seated ? -Math.PI / 2 : -swing;
-    if (armL.current) armL.current.rotation.x = seated ? -0.25 : -swing * 0.8;
-    if (armR.current) armR.current.rotation.x = seated ? -0.25 : swing * 0.8;
-    if (root.current) {
-      const idle = Math.sin(state.clock.elapsedTime * 2 + phase.current * 0.1) * 0.012 * (1 - speed);
-      root.current.position.y = seated ? seatHeight - 0.78 * (male ? 1.04 : 1) : Math.abs(Math.sin(phase.current)) * 0.05 * speed + idle;
-    }
-  });
 
   return (
-    <group ref={root} scale={male ? [1, 1.04, 1] : 1}>
-      {/* ~50 parts per guest: batched so a busy floor stays a few draw calls per avatar.
-          Re-keyed whenever the parts themselves change. */}
-      <StaticBatch key={`${JSON.stringify(look)}:${seated}:${seatHeight}`}>
-      {/* shadow */}
-      <mesh position={[0, 0.01, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <circleGeometry args={[0.36, 16]} />
-        <meshBasicMaterial color="#000000" transparent opacity={0.22} depthWrite={false} />
-      </mesh>
-      {/* legs (pivot at hip) */}
-      {[
-        [legL, -legX],
-        [legR, legX],
-      ].map(([ref, x]) => (
-        <group key={x as number} userData={LIVE} ref={ref as RefObject<THREE.Group>} position={[x as number, 0.78, 0]}>
-          <mesh position={[0, -0.18, 0]}>
-            <boxGeometry args={[male ? 0.18 : 0.15, 0.36, male ? 0.2 : 0.17]} />
+    <group>
+      <ContactShadow />
+      {/* ~50 parts per guest, fused into a skinned mesh. Re-keyed whenever the parts change. */}
+      <SkinnedRig key={JSON.stringify(look)} motion={motion} seated={seated} seatHeight={seatHeight} male={male}>
+      {/* legs: one limb with extra rows of vertices so the knee can bend */}
+      {([-1, 1] as const).map((side) => (
+        <group key={side} userData={rig("leg", side)} position={[side * legX, 0, 0]}>
+          <mesh position={[0, 0.42, 0]}>
+            <boxGeometry args={[male ? 0.18 : 0.15, 0.72, male ? 0.2 : 0.17, 1, 12, 1]} />
             <Mat color={c.legs} />
           </mesh>
-          <group position={[0, -0.36, 0]} rotation={[seated ? Math.PI / 2 : 0, 0, 0]}>
-            <mesh position={[0, -lowerLeg / 2, 0]}>
-              <boxGeometry args={[male ? 0.18 : 0.15, lowerLeg, male ? 0.2 : 0.17]} />
-              <Mat color={c.legs} />
-            </mesh>
-            <mesh position={[0, -lowerLeg - 0.02, 0.04]}>
-              <boxGeometry args={[male ? 0.19 : 0.16, 0.08, male ? 0.29 : 0.26]} />
-              <Mat color="#1c1a1f" />
-            </mesh>
-          </group>
+          <mesh position={[0, 0.04, 0.04]}>
+            <boxGeometry args={[male ? 0.19 : 0.16, 0.08, male ? 0.29 : 0.26]} />
+            <Mat color="#1c1a1f" />
+          </mesh>
         </group>
       ))}
+      <group userData={rig("torso")}>
       {/* torso */}
       {male ? (
         <TaperedBody position={[0, 1.08, 0]} top={0.55} bottom={0.4} height={0.6} depth={0.29} color={c.shirt} />
       ) : (
         <mesh position={[0, 1.08, 0]}>
-          <boxGeometry args={[0.44, 0.6, 0.26]} />
+          <boxGeometry args={[0.44, 0.6, 0.26, 1, 8, 1]} />
           <Mat color={c.shirt} />
         </mesh>
       )}
       {c.coat && (male ? (
-        <group>
+        <group userData={rig("coat")}>
           <TaperedBody position={[0, 1.08 - c.coatLength / 2, -0.15]} top={0.58} bottom={0.56} height={0.62 + c.coatLength} depth={0.045} color={c.coat} />
           {[-1, 1].map((side) => (
             <group key={side}>
               <mesh position={[side * 0.27, 1.08 - c.coatLength / 2, 0]}>
-                <boxGeometry args={[0.035, 0.62 + c.coatLength, 0.31]} />
+                <boxGeometry args={[0.035, 0.62 + c.coatLength, 0.31, 1, 14, 2]} />
                 <Mat color={c.coat!} />
               </mesh>
               <mesh position={[side * 0.18, 1.08 - c.coatLength / 2, 0.15]}>
-                <boxGeometry args={[0.2, 0.62 + c.coatLength, 0.035]} />
+                <boxGeometry args={[0.2, 0.62 + c.coatLength, 0.035, 1, 14, 1]} />
                 <Mat color={c.coat!} />
               </mesh>
               <mesh position={[side * 0.105, 1.275, 0.18]} rotation={[0, 0, side * 0.38]}>
@@ -315,17 +319,17 @@ export function Avatar({ look, motion, seated = false, seatHeight = 0.48 }: { lo
           ))}
         </group>
       ) : (
-        <group>
+        <group userData={rig("coat")}>
           {/* open coat: two front panels and a back; the back stays behind the
               shirt front (z 0.13) so the two faces never z-fight in the lapel gap */}
           {[-0.14, 0.14].map((x) => (
             <mesh key={x} position={[x, 1.08 - c.coatLength / 2, 0.125]}>
-              <boxGeometry args={[0.17, 0.62 + c.coatLength, 0.07]} />
+              <boxGeometry args={[0.17, 0.62 + c.coatLength, 0.07, 1, 14, 1]} />
               <Mat color={c.coat} />
             </mesh>
           ))}
           <mesh position={[0, 1.08 - c.coatLength / 2, -0.03]}>
-            <boxGeometry args={[0.48, 0.62 + c.coatLength, 0.24]} />
+            <boxGeometry args={[0.48, 0.62 + c.coatLength, 0.24, 1, 14, 2]} />
             <Mat color={c.coat} />
           </mesh>
         </group>
@@ -355,8 +359,8 @@ export function Avatar({ look, motion, seated = false, seatHeight = 0.48 }: { lo
         </group>
       )}
       {look.outfit === "apron" && (
-        <mesh position={[0, 0.92, 0.14]}>
-          <boxGeometry args={[0.38, 0.72, 0.02]} />
+        <mesh userData={rig("coat")} position={[0, 0.92, 0.14]}>
+          <boxGeometry args={[0.38, 0.72, 0.02, 2, 12, 1]} />
           <Mat color={COLORS[look.color]} />
         </mesh>
       )}
@@ -375,19 +379,17 @@ export function Avatar({ look, motion, seated = false, seatHeight = 0.48 }: { lo
         ))}
       {look.outfit === "labcoat" &&
         (male ? <ChestBadge position={[0.18, 1.12, 0.17]} /> : <ChestBadge position={[0.14, 1.18, 0.162]} />)}
-      {/* arms (pivot at shoulder) */}
-      {[
-        [armL, -armX],
-        [armR, armX],
-      ].map(([ref, x]) => (
-        <group key={x as number} userData={LIVE} ref={ref as RefObject<THREE.Group>} position={[x as number, 1.34, 0]} rotation={[0, 0, male ? Math.sign(x as number) * 0.055 : 0]}>
+      </group>
+      {/* arms, bending at the elbow */}
+      {([-1, 1] as const).map((side) => (
+        <group key={side} userData={rig("arm", side)} position={[side * armX, 1.34, 0]} rotation={[0, 0, male ? side * 0.055 : 0]}>
           <mesh position={[0, shortSleeves ? -0.14 : -0.27, 0]}>
-            <boxGeometry args={[male ? 0.15 : 0.12, shortSleeves ? 0.28 : 0.52, male ? 0.18 : 0.14]} />
+            <boxGeometry args={[male ? 0.15 : 0.12, shortSleeves ? 0.28 : 0.52, male ? 0.18 : 0.14, 1, 10, 1]} />
             <Mat color={c.sleeve} />
           </mesh>
           {shortSleeves && (
             <mesh position={[0, -0.4, 0]}>
-              <boxGeometry args={[0.13, 0.25, 0.15]} />
+              <boxGeometry args={[0.13, 0.25, 0.15, 1, 4, 1]} />
               <Mat color={skin} />
             </mesh>
           )}
@@ -398,11 +400,11 @@ export function Avatar({ look, motion, seated = false, seatHeight = 0.48 }: { lo
         </group>
       ))}
       {/* neck + head */}
-      <mesh position={[0, 1.42, 0]}>
+      <mesh userData={rig("head")} position={[0, 1.42, 0]}>
         <cylinderGeometry args={[male ? 0.095 : 0.07, male ? 0.1 : 0.08, 0.1, 8]} />
         <Mat color={skin} />
       </mesh>
-      <group position={[0, 1.66, 0]}>
+      <group userData={rig("head")} position={[0, 1.66, 0]}>
         <mesh scale={male ? [0.98, 1, 0.94] : 1}>
           <icosahedronGeometry args={[0.25, 2]} />
           <Mat color={skin} />
@@ -452,7 +454,7 @@ export function Avatar({ look, motion, seated = false, seatHeight = 0.48 }: { lo
         <Hair look={look} />
         <Accessory look={look} />
       </group>
-      </StaticBatch>
+      </SkinnedRig>
     </group>
   );
 }

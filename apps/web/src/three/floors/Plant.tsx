@@ -1,8 +1,13 @@
 import { PLANT } from "@mmivf/shared";
 import { useFrame } from "@react-three/fiber";
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, type RefObject } from "react";
 import * as THREE from "three";
+import { REALISTIC } from "../realistic";
+import { RealPlant } from "./RealPlant";
+import { KeyLight } from "../KeyLight";
+import { Steam } from "../sprites";
 import { LIVE } from "../StaticBatch";
+import { Surface } from "../surfaces";
 import { Bottle, CeilingLamp, PALETTE, Shell, Sign } from "../Building";
 
 type BoxDef = { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -25,17 +30,17 @@ function Tank({ x, z, label, liquid }: { x: number; z: number; label: string; li
         return (
           <mesh key={i} position={[Math.cos(a) * (r - 0.2), 0.35, Math.sin(a) * (r - 0.2)]}>
             <cylinderGeometry args={[0.07, 0.07, 0.7, 8]} />
-            <meshStandardMaterial {...STEEL} />
+            <Surface kind="steel" {...STEEL} />
           </mesh>
         );
       })}
       <mesh position={[0, 1.9, 0]}>
         <cylinderGeometry args={[r, r, 2.4, 28]} />
-        <meshStandardMaterial {...STEEL} />
+        <Surface kind="steel" {...STEEL} />
       </mesh>
       <mesh position={[0, 0.7, 0]}>
         <sphereGeometry args={[r, 28, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2]} />
-        <meshStandardMaterial {...STEEL} />
+        <Surface kind="steel" {...STEEL} />
       </mesh>
       {/* open top with the product visible */}
       <mesh position={[0, 3.08, 0]} rotation={[-Math.PI / 2, 0, 0]}>
@@ -58,7 +63,7 @@ function Tank({ x, z, label, liquid }: { x: number; z: number; label: string; li
       <group userData={LIVE} ref={paddle} position={[0, 3.05, 0]}>
         <mesh>
           <boxGeometry args={[r * 1.5, 0.04, 0.12]} />
-          <meshStandardMaterial {...STEEL} />
+          <Surface kind="steel" {...STEEL} />
         </mesh>
       </group>
       {/* gauge */}
@@ -77,15 +82,15 @@ function Pipes() {
     <group>
       <mesh position={[-9, 3.6, -5.3]} rotation={[0, 0, Math.PI / 2]}>
         <cylinderGeometry args={[0.1, 0.1, 9, 10]} />
-        <meshStandardMaterial {...STEEL} />
+        <Surface kind="steel" {...STEEL} />
       </mesh>
       <mesh position={[-4.5, 3.6, -2.6]} rotation={[Math.PI / 2, 0, 0]}>
         <cylinderGeometry args={[0.1, 0.1, 5.4, 10]} />
-        <meshStandardMaterial {...STEEL} />
+        <Surface kind="steel" {...STEEL} />
       </mesh>
       <mesh position={[-4.5, 2.6, 0.1]}>
         <cylinderGeometry args={[0.1, 0.1, 2, 10]} />
-        <meshStandardMaterial {...STEEL} />
+        <Surface kind="steel" {...STEEL} />
       </mesh>
     </group>
   );
@@ -122,7 +127,7 @@ function Conveyor() {
       {[-c.d / 2, c.d / 2].map((z) => (
         <mesh key={z} position={[0, 0.92, z]}>
           <boxGeometry args={[c.w, 0.14, 0.06]} />
-          <meshStandardMaterial {...STEEL} />
+          <Surface kind="steel" {...STEEL} />
         </mesh>
       ))}
       {rollers.map((x) => (
@@ -156,7 +161,7 @@ function Conveyor() {
           {[-0.85, 0.85].map((z) => (
             <mesh key={z} position={[0, 1.3, z]}>
               <boxGeometry args={[0.2, 2.6, 0.2]} />
-              <meshStandardMaterial {...STEEL} />
+              <Surface kind="steel" {...STEEL} />
             </mesh>
           ))}
           <mesh position={[0, 2.35, 0]}>
@@ -166,7 +171,7 @@ function Conveyor() {
           {[-0.4, 0, 0.4].map((dx) => (
             <mesh key={dx} position={[dx, 1.6, 0]}>
               <cylinderGeometry args={[0.04, 0.02, 0.6, 8]} />
-              <meshStandardMaterial {...STEEL} />
+              <Surface kind="steel" {...STEEL} />
             </mesh>
           ))}
           <Sign text={m.label} position={[0, 2.35, 0.96]} width={1.4} height={0.28} color="#ffffff" px={130} />
@@ -223,7 +228,7 @@ function Carton({ position, scale = 1 }: { position: [number, number, number]; s
     <group position={position} scale={scale}>
       <mesh position={[0, 0.2, 0]}>
         <boxGeometry args={[0.6, 0.4, 0.45]} />
-        <meshStandardMaterial color="#c79a6b" roughness={0.9} />
+        <Surface kind="cardboard" color="#c79a6b" roughness={0.9} />
       </mesh>
       <mesh position={[0, 0.401, 0]}>
         <boxGeometry args={[0.62, 0.005, 0.08]} />
@@ -239,7 +244,7 @@ function PackingStation() {
     <group position={[c.x, 0, c.z]}>
       <mesh position={[0, 0.45, 0]}>
         <boxGeometry args={[c.w, 0.9, c.d]} />
-        <meshStandardMaterial color={PALETTE.wood} roughness={0.7} />
+        <Surface kind="wood" color={PALETTE.wood} roughness={0.7} />
       </mesh>
       {[-2, -1.2, 1.4, 2.2].map((x, i) => (
         <Carton key={x} position={[x, 0.9, i % 2 ? 0.3 : -0.3]} />
@@ -346,21 +351,23 @@ function SafetyLines() {
  * Floor 3 — Produksi & Quality Control: mixing tanks (north-west), the filling & capping line across
  * the middle (pass through the gap east of it), the QC bench, packing table (east) and the warehouse racks.
  */
-export function Plant() {
+export function Plant({ selfPos }: { selfPos: RefObject<{ x: number; z: number }> }) {
+  if (REALISTIC) return <RealPlant selfPos={selfPos} />;
   return (
     <group>
       <ambientLight intensity={0.55} color="#f4f7ff" />
       <hemisphereLight args={["#eef4ff", "#9aa3ad", 0.7]} />
-      <directionalLight position={[4, 14, 6]} intensity={1.1} color="#ffffff" />
+      <KeyLight from={[4, 14, 6]} intensity={1.1} color="#ffffff" selfPos={selfPos} />
       <Shell floorColors={["#b9c3c6", "#b3bdc0", "rgba(80,90,95,0.25)"]} wall="#dfe3e6" accentWall="#d5dade" repeat={10} />
       <mesh position={[-1, 0.004, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <planeGeometry args={[30, 4.4]} />
-        <meshStandardMaterial color="#9fb7b0" roughness={0.6} />
+        <Surface kind="epoxy" color="#9fb7b0" roughness={0.45} />
       </mesh>
       <SafetyLines />
       {PLANT.tanks.map((t, i) => (
         <Tank key={i} x={t.x} z={t.z} label={["MIXING A", "MIXING B", "MIXING C"][i] as string} liquid={["#f6c7cf", "#fff6ea", "#cfe9d9"][i] as string} />
       ))}
+      <Steam origins={PLANT.tanks.map((t) => [t.x, 3.15, t.z] as const)} />
       <Pipes />
       <Conveyor />
       <QcBench />

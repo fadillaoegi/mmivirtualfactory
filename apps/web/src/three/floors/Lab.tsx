@@ -1,9 +1,16 @@
 import { LAB, MEETING_TABLES, type TableDef } from "@mmivf/shared";
 import { Sparkles } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import * as THREE from "three";
-import { LIVE } from "../StaticBatch";
+import { REALISTIC } from "../realistic";
+import * as Real from "./RealLab";
+import { CeilingPanel, RealShell, RoomLight } from "./realParts";
+import { KeyLight } from "../KeyLight";
+import { Leaves } from "../foliage";
+import { ParallaxWindow } from "../projections";
+import { LIVE, TOGGLED } from "../StaticBatch";
+import { photoTexture, Surface } from "../surfaces";
 import { Bottle, CeilingLamp, makeTileTexture, PALETTE, Plant, Shell, Sign, WALL_HEIGHT } from "../Building";
 
 type BoxDef = { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -31,6 +38,7 @@ function Beaker({ position, color, phase }: { position: [number, number, number]
 }
 
 function LabBench({ box, label }: { box: BoxDef; label: string }) {
+  if (REALISTIC) return <Real.Bench box={box} label={label} />;
   const c = center(box);
   return (
     <group position={[c.x, 0, c.z]}>
@@ -45,12 +53,12 @@ function LabBench({ box, label }: { box: BoxDef; label: string }) {
       {/* reagent shelf */}
       <mesh position={[0, 1.55, -c.d / 2 + 0.12]}>
         <boxGeometry args={[c.w, 0.04, 0.3]} />
-        <meshStandardMaterial color={PALETTE.steel} metalness={0.6} roughness={0.3} />
+        <Surface kind="steel" color={PALETTE.steel} metalness={0.6} roughness={0.3} />
       </mesh>
       {[-c.w / 2 + 0.1, c.w / 2 - 0.1].map((x) => (
         <mesh key={x} position={[x, 1.25, -c.d / 2 + 0.12]}>
           <boxGeometry args={[0.04, 0.65, 0.04]} />
-          <meshStandardMaterial color={PALETTE.steel} metalness={0.6} roughness={0.3} />
+          <Surface kind="steel" color={PALETTE.steel} metalness={0.6} roughness={0.3} />
         </mesh>
       ))}
       {Array.from({ length: 10 }, (_, i) => (
@@ -76,6 +84,7 @@ function LabBench({ box, label }: { box: BoxDef; label: string }) {
 }
 
 function StabilityChambers() {
+  if (REALISTIC) return <Real.Chambers />;
   const c = center(LAB.stability);
   // The row runs along its longer side; a north–south strip rotates so the doors face east.
   const vertical = c.d > c.w;
@@ -92,7 +101,7 @@ function StabilityChambers() {
             <group key={i} position={[x, 0, 0]}>
               <mesh position={[0, 1.2, 0]}>
                 <boxGeometry args={[w - 0.1, 2.4, dep]} />
-                <meshStandardMaterial color="#dfe5ea" metalness={0.3} roughness={0.4} />
+                <Surface kind="steel" color="#dfe5ea" metalness={0.3} roughness={0.4} />
               </mesh>
               <mesh position={[0, 1.35, dep / 2 + 0.01]}>
                 <planeGeometry args={[w - 0.5, 1.5]} />
@@ -176,12 +185,13 @@ function Hologram() {
 }
 
 function DesignDesk({ box, label, mood }: { box: BoxDef; label: string; mood: string[] }) {
+  if (REALISTIC) return <Real.Desk box={box} label={label} mood={mood} />;
   const c = center(box);
   return (
     <group position={[c.x, 0, c.z]}>
       <mesh position={[0, 0.75, 0]}>
         <boxGeometry args={[c.w, 0.05, c.d]} />
-        <meshStandardMaterial color={PALETTE.wood} roughness={0.6} />
+        <Surface kind="wood" color={PALETTE.wood} roughness={0.6} />
       </mesh>
       {[-c.w / 2 + 0.15, c.w / 2 - 0.15].map((x) => (
         <mesh key={x} position={[x, 0.37, 0]}>
@@ -214,6 +224,7 @@ function DesignDesk({ box, label, mood }: { box: BoxDef; label: string; mood: st
 }
 
 function ConsultTable({ table }: { table: TableDef }) {
+  if (REALISTIC) return <Real.RoundTable table={table} />;
   const { x, z } = table;
   // The owner's table gets an executive dark-wood finish; consultation tables stay white.
   const owner = table.id === "owner";
@@ -222,7 +233,7 @@ function ConsultTable({ table }: { table: TableDef }) {
     <group position={[x, 0, z]}>
       <mesh position={[0, 0.74, 0]}>
         <cylinderGeometry args={[radius, radius, 0.05, 28]} />
-        <meshStandardMaterial color={owner ? "#3a3026" : "#ffffff"} roughness={owner ? 0.45 : 0.35} />
+        {owner ? <Surface kind="wood" color="#4a3b2d" roughness={0.45} /> : <meshStandardMaterial color="#ffffff" roughness={0.35} />}
       </mesh>
       <mesh position={[0, 0.37, 0]}>
         <cylinderGeometry args={[0.08, 0.3, 0.74, 10]} />
@@ -243,6 +254,7 @@ function ConsultTable({ table }: { table: TableDef }) {
 }
 
 function LegalDesk() {
+  if (REALISTIC) return <Real.LegalDesk />;
   const c = center(LAB.legalDesk);
   return (
     <group position={[c.x, 0, c.z]}>
@@ -556,8 +568,8 @@ function PegWall() {
         <planeGeometry args={[1.9, 1.9]} />
         <meshBasicMaterial map={slogan} transparent toneMapped={false} side={THREE.DoubleSide} />
       </mesh>
-      {/* small white security camera on top of the yellow wall */}
-      <group position={[c.westWallNorth.maxX + 0.12, 2.98, -10.55]}>
+      {/* small white security camera on top of the yellow wall (a prop in the realistic look) */}
+      <group visible={!REALISTIC} position={[c.westWallNorth.maxX + 0.12, 2.98, -10.55]}>
         <mesh>
           <cylinderGeometry args={[0.045, 0.045, 0.1, 10]} />
           <meshStandardMaterial color="#f2f2f2" roughness={0.4} />
@@ -583,20 +595,8 @@ function StudioWindow({ z }: { z: number }) {
   const t = 0.1;
   return (
     <group position={[x - 0.01, 1.5, z]} rotation={[0, -Math.PI / 2, 0]}>
-      {/* glowing interior */}
-      <mesh position={[0, 0, -0.07]}>
-        <planeGeometry args={[w - 0.1, h - 0.1]} />
-        <meshStandardMaterial color="#ffffff" emissive="#fff6e6" emissiveIntensity={0.85} />
-      </mesh>
-      {/* studio silhouettes behind the glass */}
-      <mesh position={[-0.4, -0.28, -0.06]}>
-        <planeGeometry args={[0.7, 0.3]} />
-        <meshBasicMaterial color="#cdd3d8" />
-      </mesh>
-      <mesh position={[0.45, -0.1, -0.06]}>
-        <planeGeometry args={[0.45, 0.6]} />
-        <meshBasicMaterial color="#b9c1c9" />
-      </mesh>
+      {/* the studio behind the glass, with real depth from parallax mapping */}
+      <ParallaxWindow width={w} height={h} />
       {/* rounded purple frame */}
       {(
         [
@@ -620,7 +620,7 @@ function StudioWindow({ z }: { z: number }) {
  * glossy white walls, a creative-services mural and purple studio windows on the left, the mustard
  * peg wall with the pastel slogan on the right, downlights and a bright doorway at the far end.
  */
-function ArrivalCorridor() {
+function ArrivalCorridor({ selfPos }: { selfPos: RefObject<{ x: number; z: number }> }) {
   const mural = useMuralTexture();
   const c = LAB.corridor;
   const wallN = c.westWallNorth;
@@ -650,16 +650,18 @@ function ArrivalCorridor() {
         <meshStandardMaterial color={PURPLE} roughness={0.45} />
       </mesh>
       {/* angled sign so the north-facing camera can read where the opening leads */}
-      <Sign
-        text="← MEZZANINE · RUANG OWNER"
-        position={[wallN.maxX + 0.42, 2.18, gapMid + 0.75]}
-        rotation={[0, 0.85, 0]}
-        width={1.9}
-        height={0.26}
-        color="#3d3d42"
-        px={110}
-        background="#fbfbfa"
-      />
+      <OutOfTheWay selfPos={selfPos} when={(me) => me.x > wallN.maxX && me.z < gapMid + 0.9}>
+        <Sign
+          text="← MEZZANINE · RUANG OWNER"
+          position={[wallN.maxX + 0.74, 2.18, gapMid + 0.75]}
+          rotation={[0, 0.85, 0]}
+          width={1.9}
+          height={0.26}
+          color="#3d3d42"
+          px={110}
+          background="#fbfbfa"
+        />
+      </OutOfTheWay>
       {/* mural/showcase block out to the east facade */}
       <mesh position={[(east.minX + east.maxX) / 2, CORRIDOR_H / 2, (east.minZ + east.maxZ) / 2]}>
         <boxGeometry args={[east.maxX - east.minX, CORRIDOR_H, east.maxZ - east.minZ]} />
@@ -668,20 +670,21 @@ function ArrivalCorridor() {
       {/* glossy marble corridor floor */}
       <mesh position={[cx, 0.006, (west.minZ + east.maxZ) / 2]} rotation={[-Math.PI / 2, 0, 0]}>
         <planeGeometry args={[innerMaxX - innerMinX, east.maxZ - west.minZ]} />
-        <meshStandardMaterial color="#e6e8ea" roughness={0.12} metalness={0.2} />
+        {REALISTIC ? <Surface kind="photo-marble" color="#f2f3f3" roughness={0.14} /> : <meshStandardMaterial color="#e6e8ea" roughness={0.12} metalness={0.2} />}
       </mesh>
       {/* dropped white ceiling with downlights */}
       <mesh position={[(west.minX + east.maxX) / 2, CORRIDOR_H, (west.minZ + east.maxZ) / 2]} rotation={[Math.PI / 2, 0, 0]}>
         <planeGeometry args={[east.maxX - west.minX, east.maxZ - west.minZ]} />
         <meshStandardMaterial color="#fbfbfa" roughness={0.9} />
       </mesh>
+      {REALISTIC && [-9, -5.5, -2].map((z) => <CeilingPanel key={z} at={[cx, CORRIDOR_H - 0.015, z]} w={0.3} d={1.8} power={26} color="#fff6ea" />)}
       {[-9.5, -7, -4.5, -2, 0.5].map((z) => (
         <mesh key={z} position={[cx, CORRIDOR_H - 0.01, z]} rotation={[Math.PI / 2, 0, 0]}>
           <circleGeometry args={[0.09, 12]} />
           <meshBasicMaterial color="#fff7e6" toneMapped={false} />
         </mesh>
       ))}
-      {[-7.5, -2.5, 1.5].map((z) => (
+      {!REALISTIC && [-7.5, -2.5, 1.5].map((z) => (
         <pointLight key={z} position={[cx, CORRIDOR_H - 0.35, z]} intensity={5} distance={6.5} decay={1.7} color="#fff3df" />
       ))}
       {/* skirting lines along both walls */}
@@ -714,7 +717,7 @@ function ArrivalCorridor() {
           <meshStandardMaterial color={PURPLE} roughness={0.45} />
         </mesh>
         <Sign text="R&D LAB · STUDIO DESAIN" position={[cx, CORRIDOR_H - 0.25, west.maxZ + 0.17]} width={2.6} height={0.34} color={PALETTE.brand} px={120} />
-        <pointLight position={[cx, 2.3, west.maxZ + 0.8]} intensity={4} distance={6} decay={1.8} color="#ffffff" />
+        <pointLight visible={!REALISTIC} position={[cx, 2.3, west.maxZ + 0.8]} intensity={4} distance={6} decay={1.8} color="#ffffff" />
       </group>
     </group>
   );
@@ -733,6 +736,7 @@ export const PEEK_OFFSET = { x: 5, z: -7.5 } as const;
 const GLASS_SMOKE = "#38423e";
 
 function GlassRail({ position, rotation = [0, 0, 0], length }: { position: [number, number, number]; rotation?: [number, number, number]; length: number }) {
+  if (REALISTIC) return <Real.GlassRail position={position} rotation={rotation} length={length} />;
   const postCount = Math.max(3, Math.round(length / 2.4) + 1);
   return (
     <group position={position} rotation={rotation}>
@@ -797,7 +801,7 @@ function MezzanineOverlook() {
         {/* marble floor from under the void out into the lobby */}
         <mesh position={[cx, 0.01, -13.55]} rotation={[-Math.PI / 2, 0, 0]}>
           <planeGeometry args={[w + 6, 10.5]} />
-          <meshStandardMaterial map={marble} roughness={0.22} metalness={0.1} />
+          <meshStandardMaterial map={REALISTIC ? photoTexture("marble-black", true, [2.3, 1.62]) : marble} roughness={REALISTIC ? 0.12 : 0.22} metalness={0.1} />
         </mesh>
         {/* reception counter replica at the peeked position of the real lobby desk */}
         <group position={[PEEK_OFFSET.x, 0, PEEK_OFFSET.z]}>
@@ -813,7 +817,7 @@ function MezzanineOverlook() {
         {/* charcoal atrium wall rising past both floors, far behind the opening */}
         <mesh position={[cx, (MEZZ_DROP + WALL_HEIGHT) / 2, -19.0]}>
           <boxGeometry args={[w + 8, MEZZ_DROP + WALL_HEIGHT, 0.14]} />
-          <meshStandardMaterial color="#2b2d2c" roughness={0.85} />
+          {REALISTIC ? <Surface kind="photo-plaster" color="#4b4e4c" roughness={0.85} /> : <meshStandardMaterial color="#2b2d2c" roughness={0.85} />}
         </mesh>
         {/* upper living-wall panels + brand lettering (floor-2 eye level) */}
         {[cx - 3.7, cx + 3.7].map((x) => (
@@ -822,12 +826,7 @@ function MezzanineOverlook() {
               <boxGeometry args={[2.0, 1.9, 0.12]} />
               <meshStandardMaterial color="#3c5531" roughness={0.95} />
             </mesh>
-            {Array.from({ length: 8 }, (_, i) => (
-              <mesh key={i} position={[-0.8 + (i % 4) * 0.53, MEZZ_DROP + 0.95 + Math.floor(i / 4) * 0.95, 0.08]}>
-                <icosahedronGeometry args={[0.2, 0]} />
-                <meshStandardMaterial color={i % 2 ? "#4c6b3c" : "#5c7f4a"} flatShading roughness={0.9} />
-              </mesh>
-            ))}
+            <Leaves hedge kind={REALISTIC ? "ovate" : "leaves"} position={[0, MEZZ_DROP + 1.45, 0.06]} radius={[0.95, 0.9, 0.1]} count={REALISTIC ? 190 : 110} size={0.42} seed={5} color={REALISTIC ? "#83976a" : "#8fc070"} />
           </group>
         ))}
         <Sign text="MASH MOSHEM · LOBBY" position={[cx, MEZZ_DROP + 2.85, -18.9]} width={3.4} height={0.42} color="#e9c87a" glow="#b98a2e" px={130} />
@@ -839,12 +838,7 @@ function MezzanineOverlook() {
               <boxGeometry args={[2.0, 2.7, 0.14]} />
               <meshStandardMaterial color="#3c5531" roughness={0.95} />
             </mesh>
-            {Array.from({ length: 12 }, (_, i) => (
-              <mesh key={i} position={[-0.8 + (i % 4) * 0.53, 0.5 + Math.floor(i / 4) * 0.9, 0.09]}>
-                <icosahedronGeometry args={[0.21, 0]} />
-                <meshStandardMaterial color={i % 2 ? "#4c6b3c" : "#5c7f4a"} flatShading roughness={0.9} />
-              </mesh>
-            ))}
+            <Leaves hedge kind={REALISTIC ? "ovate" : "leaves"} position={[0, 1.5, 0.07]} radius={[0.95, 1.3, 0.1]} count={REALISTIC ? 260 : 150} size={0.42} seed={8} color={REALISTIC ? "#83976a" : "#8fc070"} />
           </group>
         ))}
         <mesh position={[cx, 1.75, -18.88]}>
@@ -979,7 +973,7 @@ function OwnerMeetingRoom({ selfPos, stage }: { selfPos: RefObject<{ x: number; 
         </mesh>
       ))}
       {/* shell: solid south wall + roof; hides while the guest is inside */}
-      <group userData={LIVE} ref={shell}>
+      <group userData={TOGGLED} ref={shell}>
         <mesh position={[sx, CORRIDOR_H / 2, sz]}>
           <boxGeometry args={[sw, CORRIDOR_H, m.wallSouth.maxZ - m.wallSouth.minZ]} />
           <meshStandardMaterial color="#f4f6f7" roughness={0.3} />
@@ -996,15 +990,16 @@ function OwnerMeetingRoom({ selfPos, stage }: { selfPos: RefObject<{ x: number; 
         <Sign text="PRIVATE · KHUSUS OWNER" position={[sx, 0.34, m.wallSouth.maxZ + 0.01]} width={1.9} height={0.2} color={PALETTE.gold} px={110} />
         <Sign text="R&D LAB · LANTAI 2" position={[sx, CORRIDOR_H + 0.16, -7.75]} rotation={[-Math.PI / 2, 0, 0]} width={5} height={0.5} color={PALETTE.brand} px={120} />
       </group>
+      {REALISTIC && <Real.OwnerCeiling />}
       {/* interior — only seen once the shell hides */}
       <mesh position={[m.table.x, 0.012, m.table.z]} rotation={[-Math.PI / 2, 0, 0]}>
         <circleGeometry args={[1.9, 28]} />
         <meshStandardMaterial color="#39413b" roughness={0.95} />
       </mesh>
       <group position={[-4.3, 0, -10.6]}>
-        <mesh position={[0, 0.38, 0]}>
+        <mesh visible={!REALISTIC} position={[0, 0.38, 0]}>
           <boxGeometry args={[2.8, 0.76, 0.45]} />
-          <meshStandardMaterial color="#6f5b44" roughness={0.6} />
+          <Surface kind="wood" color="#6f5b44" roughness={0.6} />
         </mesh>
         <Bottle kind="jar" color="#ffffff" position={[-0.8, 0.78, 0]} />
         <Bottle kind="pump" color={PALETTE.mist} position={[0.2, 0.78, 0]} />
@@ -1018,12 +1013,30 @@ function OwnerMeetingRoom({ selfPos, stage }: { selfPos: RefObject<{ x: number; 
         </mesh>
         {stage ? <StageScreen source={stage} /> : <Sign text="MASH MOSHEM" position={[0, 1.95, 0.06]} width={2.4} height={0.5} color="#9fd8cb" px={110} background="#0e1512" />}
       </group>
-      <Plant position={[-6.35, 0, -7.75]} scale={0.85} pot="#2c312e" />
-      <Plant position={[-15.25, 0, -10.25]} scale={0.9} pot="#2c312e" />
-      <pointLight position={[m.table.x, 2.6, m.table.z]} intensity={6} distance={7} decay={1.7} color="#ffe9c9" />
-      <pointLight position={[-13.5, 2.5, -9]} intensity={4.5} distance={6} decay={1.7} color="#fff3dc" />
+      {REALISTIC ? (
+        <>
+          <Real.Planter x={-6.35} z={-7.75} pot="#2c312e" />
+          <Real.Planter x={-15.25} z={-10.25} pot="#2c312e" />
+        </>
+      ) : (
+        <>
+          <Plant position={[-6.35, 0, -7.75]} scale={0.85} pot="#2c312e" />
+          <Plant position={[-15.25, 0, -10.25]} scale={0.9} pot="#2c312e" />
+          <pointLight position={[m.table.x, 2.6, m.table.z]} intensity={6} distance={7} decay={1.7} color="#ffe9c9" />
+          <pointLight position={[-13.5, 2.5, -9]} intensity={4.5} distance={6} decay={1.7} color="#fff3dc" />
+        </>
+      )}
     </group>
   );
+}
+
+/** Hides something while it would stand between the camera and the guest. */
+function OutOfTheWay({ selfPos, when, children }: { selfPos: RefObject<{ x: number; z: number }>; when: (me: { x: number; z: number }) => boolean; children: ReactNode }) {
+  const group = useRef<THREE.Group>(null);
+  useFrame(() => {
+    if (group.current) group.current.visible = !when(selfPos.current);
+  });
+  return <group ref={group} userData={TOGGLED}>{children}</group>;
 }
 
 /**
@@ -1034,9 +1047,10 @@ function OwnerMeetingRoom({ selfPos, stage }: { selfPos: RefObject<{ x: number; 
 export function Lab({ selfPos, meetingStage }: { selfPos: RefObject<{ x: number; z: number }>; meetingStage: HTMLVideoElement | HTMLCanvasElement | null }) {
   return (
     <group>
+      {REALISTIC ? <RealShell height={WALL_HEIGHT} wall="#eceeee" floor={<Real.Floor />} ceiling={<Real.Ceiling />} northGap={LAB.mezz.void}><RoomLight selfPos={selfPos} at={[-2, 1.9, 2]} sun={0.75} mirror={0.6} /></RealShell> : <>
       <ambientLight intensity={0.6} color="#f2f7ff" />
       <hemisphereLight args={["#f4f9ff", "#c8d3dc", 0.7]} />
-      <directionalLight position={[-6, 12, 8]} intensity={1} color="#ffffff" />
+      <KeyLight from={[-6, 12, 8]} intensity={1} color="#ffffff" selfPos={selfPos} />
       <Shell
         floorColors={["#eef2f4", "#e4e9ec", "rgba(150,165,175,0.35)"]}
         wall="#e6ecef"
@@ -1044,19 +1058,22 @@ export function Lab({ selfPos, meetingStage }: { selfPos: RefObject<{ x: number;
         repeat={10}
         hole={LAB.mezz.void}
         northGap={{ minX: LAB.mezz.void.minX, maxX: LAB.mezz.void.maxX }}
-      />
+      /></>}
       {/* clean-zone floor marking under the lab (kept clear of the owner room) */}
       <mesh position={[-9, 0.004, -2.5]} rotation={[-Math.PI / 2, 0, 0]}>
         <planeGeometry args={[10, 8]} />
-        <meshStandardMaterial color="#d7ecef" roughness={0.6} />
+        <Surface kind="epoxy" color="#d7ecef" roughness={0.5} />
       </mesh>
-      <LabBench box={LAB.benches[0]} label="LAB FORMULASI" />
+      {/* the realistic camera is low: this bench would hide the guests in the owner's room */}
+      <OutOfTheWay selfPos={selfPos} when={(me) => REALISTIC && me.x < -1.2 && me.z < -6.9}>
+        <LabBench box={LAB.benches[0]} label="LAB FORMULASI" />
+      </OutOfTheWay>
       <LabBench box={LAB.benches[1]} label="LAB SAMPEL" />
       <StabilityChambers />
       <Hologram />
       <DesignDesk box={LAB.designDesks[0]} label="RISET PASAR" mood={["#e6edd6", "#435c10", "#fbbc34"]} />
       <DesignDesk box={LAB.designDesks[1]} label="DESAIN KEMASAN" mood={["#8fae8b", "#f4ead8", "#7a942e"]} />
-      <ArrivalCorridor />
+      <ArrivalCorridor selfPos={selfPos} />
       <MezzanineOverlook />
       <OwnerMeetingRoom selfPos={selfPos} stage={meetingStage} />
       {/* mood board on the studio side of the corridor wall */}
@@ -1084,9 +1101,9 @@ export function Lab({ selfPos, meetingStage }: { selfPos: RefObject<{ x: number;
         [15.2, 3.8],
         [9.55, -6.65],
       ].map(([x, z], i) => (
-        <Plant key={i} position={[x as number, 0, z as number]} />
+        REALISTIC ? <Real.Planter key={i} x={i === 3 ? 9.35 : x as number} z={z as number} pot="#dedcd4" /> : <Plant key={i} position={[x as number, 0, z as number]} />
       ))}
-      {[-9, 0, 9].map((x) => [-5, 3].map((z) => <CeilingLamp key={`${x}:${z}`} x={x} z={z} color="#f4f9ff" intensity={6} />))}
+      {!REALISTIC && [-9, 0, 9].map((x) => [-5, 3].map((z) => <CeilingLamp key={`${x}:${z}`} x={x} z={z} color="#f4f9ff" intensity={6} />))}
     </group>
   );
 }

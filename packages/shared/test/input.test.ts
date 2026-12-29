@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_LOOK, parseClientMessage, parseProfileInput, randomLook, validateChat, validateName } from "../src/index";
+import { CHARACTER_IDS, CHARACTERS, characterFor, DEFAULT_LOOK, parseClientMessage, parseProfileInput, randomLook, validateChat, validateName } from "../src/index";
 
 describe("names", () => {
   it("accepts normal names and trims whitespace", () => {
@@ -10,6 +10,18 @@ describe("names", () => {
     expect(validateName("x".repeat(21)).ok).toBe(false);
     expect(validateName("<script>").ok).toBe(false);
     expect(validateName(42).ok).toBe(false);
+  });
+});
+
+describe("finished people", () => {
+  it("keeps the picked person and rejects unknown ones", () => {
+    const picked = parseProfileInput({ name: "Budi", look: { ...DEFAULT_LOOK, character: "man-kurta" } });
+    expect(picked.ok && characterFor(picked.value.look)).toBe("man-kurta");
+    expect(parseProfileInput({ name: "Budi", look: { ...DEFAULT_LOOK, character: "robot" } }).ok).toBe(false);
+  });
+  it("derives a person from a look saved without one", () => {
+    for (const id of CHARACTER_IDS) expect(characterFor(CHARACTERS[id].look)).toBe(id);
+    expect(characterFor(DEFAULT_LOOK)).toBe("woman-hijab");
   });
 });
 

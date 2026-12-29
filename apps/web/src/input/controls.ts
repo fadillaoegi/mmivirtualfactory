@@ -6,9 +6,11 @@ export const input = {
   joystick: { x: 0, z: 0 },
   /** Left stick or d-pad of a physical gamepad (Gamepad API). */
   pad: { x: 0, z: 0 },
+  /** The guest asks to run: thumb pulled far past the stick's rim, or the right trigger. */
+  hurry: { stick: false, pad: false },
 };
 
-const KEY_CODES = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
+const KEY_CODES = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "ShiftLeft", "ShiftRight"]);
 
 function isTyping(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
@@ -19,7 +21,7 @@ export function useKeyboardControls(enabled: boolean): void {
     if (!enabled) return;
     const down = (e: KeyboardEvent) => {
       if (!KEY_CODES.has(e.code) || isTyping(e.target)) return;
-      e.preventDefault();
+      if (!e.code.startsWith("Shift")) e.preventDefault();
       input.keys.add(e.code);
     };
     const up = (e: KeyboardEvent) => input.keys.delete(e.code);
@@ -35,6 +37,9 @@ export function useKeyboardControls(enabled: boolean): void {
     };
   }, [enabled]);
 }
+
+/** Running is optional in the realistic look: Shift, a far-pulled stick or the right trigger. */
+export const isHurrying = () => input.keys.has("ShiftLeft") || input.keys.has("ShiftRight") || input.hurry.stick || input.hurry.pad;
 
 /** World-space direction (camera looks toward −z). Magnitude ≤ 1. */
 export function readMoveVector(): { x: number; z: number } {
@@ -54,6 +59,7 @@ const DEADZONE = 0.22;
 /** Standard mapping: 0 = A / Cross, 1 = B / Circle, 12–15 = d-pad up, down, left, right. */
 const BUTTON_A = 0;
 const BUTTON_B = 1;
+const RIGHT_TRIGGER = 7;
 
 /**
  * Polls connected gamepads every animation frame: the left stick and d-pad move the character,
@@ -74,6 +80,7 @@ export function useGamepad(handlers: { onAction: () => void; onBack: () => void;
       if (!pad) {
         input.pad.x = 0;
         input.pad.z = 0;
+        input.hurry.pad = false;
         return;
       }
       const pressed = (i: number) => pad.buttons[i]?.pressed ?? false;
@@ -84,6 +91,7 @@ export function useGamepad(handlers: { onAction: () => void; onBack: () => void;
       if (pressed(15)) x = 1;
       if (pressed(12)) z = -1;
       if (pressed(13)) z = 1;
+      input.hurry.pad = pressed(RIGHT_TRIGGER);
       input.pad.x = latest.current.canMove === false ? 0 : x;
       input.pad.z = latest.current.canMove === false ? 0 : z;
       const a = pressed(BUTTON_A);
@@ -98,6 +106,7 @@ export function useGamepad(handlers: { onAction: () => void; onBack: () => void;
       cancelAnimationFrame(frame);
       input.pad.x = 0;
       input.pad.z = 0;
+      input.hurry.pad = false;
     };
   }, [enabled]);
 }

@@ -1,0 +1,79 @@
+{
+  "annex": {
+    "signature": "835-f7dfe8fb",
+    "width": 1024,
+    "height": 576,
+    "range": 3.2,
+    "fill": [
+      0.2,
+      0.175,
+      0.129
+    ]
+  },
+  "plant": {
+    "signature": "1093-9af4a6f1",
+    "width": 1024,
+    "height": 640,
+    "range": 1.5,
+    "fill": [
+      0.182,
+      0.189,
+      0.197
+    ]
+  },
+  "lab": {
+    "signature": "1305-cff9bfc7",
+    "width": 1024,
+    "height": 704,
+    "range": 3.2,
+    "fill": [
+      0.347,
+      0.335,
+      0.309
+    ]
+  },
+  "lobby": {
+    "signature": "2609-c86c549c",
+    "width": 1024,
+    "height": 512,
+    "range": 3.2,
+    "fill": [
+      1.495,
+      1.412,
+      1.259
+    ]
+  },
+  "annex-real": {
+    "signature": "7654-29078820",
+    "width": 1024,
+    "height": 512,
+    "range": 3.2,
+    "fill": [
+      0.836,
+      0.737,
+      0.582
+    ]
+  },
+  "plant-real": {
+    "signature": "6851-1e39ea25",
+    "width": 1024,
+    "height": 768,
+    "range": 3.2,
+    "fill": [
+      0.764,
+      0.783,
+      0.831
+    ]
+  },
+  "lab-real": {
+    "signature": "4246-936b4a3b",
+    "width": 1024,
+    "height": 1024,
+    "range": 2.7,
+    "fill": [
+      0.811,
+      0.81,
+      0.822
+    ]
+  }
+}

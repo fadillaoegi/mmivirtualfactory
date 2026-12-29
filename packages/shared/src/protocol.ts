@@ -26,6 +26,8 @@ export const clientMessageSchema = z.discriminatedUnion("t", [
   }),
   // Loose cap here; the real limit (CHAT_MAX characters after normalising) is applied by validateChat.
   z.strictObject({ t: z.literal("chat"), text: z.string().max(1000) }),
+  // Meeting chat: only the members of the sender's table call receive it (checked on the server).
+  z.strictObject({ t: z.literal("call_chat"), text: z.string().max(1000) }),
   z.strictObject({ t: z.literal("floor"), floor: z.number().int().min(1).max(4) }),
   z.strictObject({ t: z.literal("sit"), table: z.string().regex(/^[a-z0-9-]{1,24}$/), seat: z.number().int().min(0).max(3) }),
   z.strictObject({ t: z.literal("stand") }),
@@ -110,10 +112,12 @@ export type ServerMessage =
   | { t: "present_requests"; requests: PresentRequest[] }
   | { t: "signal"; from: string; data: VoiceSignalData }
   | { t: "chat"; msg: ChatMessage }
+  /** Meeting chat line, sent to the members of one table call only; never stored, never a bubble. */
+  | { t: "call_chat"; msg: ChatMessage }
   | { t: "counts"; counts: Record<FloorNumber, number> }
   | { t: "error"; code: ErrorCode; message: L };
 
-export type ErrorCode = "chat_invalid" | "chat_rate_limited" | "seat_denied" | "screen_busy" | "present";
+export type ErrorCode = "chat_invalid" | "chat_rate_limited" | "seat_denied" | "screen_busy" | "present" | "call_chat";
 
 /** WebSocket close codes used by the server (4000–4999 are application codes). */
 export const CloseCode = {

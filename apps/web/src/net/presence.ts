@@ -46,11 +46,14 @@ export interface PresenceSnapshot {
   presentation: PresentationView | null;
   /** Table host only: guests asking to present. */
   presentRequests: readonly PresentRequest[];
+  /** Meeting chat of our table call. Starts empty when we join; nothing is kept (Zoom's default). */
+  callChat: readonly ChatLine[];
 }
 
 export type PresentMessage = Extract<ClientMessage, { t: "present_request" | "present_decide" | "present_stop" | "present_page" }>;
 
 const MAX_CHAT_LINES = 100;
+const MAX_CALL_CHAT = 200;
 const BUBBLE_MS = 6000;
 const NOTICE_MS = 4000;
 
@@ -76,11 +79,13 @@ export class PresenceClient {
     counts: { 1: 0, 2: 0, 3: 0, 4: 0 },
     presentation: null,
     presentRequests: [],
+    callChat: [],
   };
   private welcomes = 0;
   private serverEpoch = 0;
   private lineSeq = 0;
   private noticeSeq = 0;
+  private callChatTable: string | null = null;
   private retry = 0;
   private retryTimer: number | null = null;
   private closed = false;
@@ -149,6 +154,12 @@ export class PresenceClient {
     return true;
   }
 
+  sendCallChat(text: string): boolean {
+    if (this.ws?.readyState !== WebSocket.OPEN) return false;
+    this.ws.send(JSON.stringify({ t: "call_chat", text }));
+    return true;
+  }
+
   sendFloor(floor: FloorNumber): void {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ t: "floor", floor }));
   }
@@ -180,7 +191,7 @@ export class PresenceClient {
       this.peek.clear();
       this.clearCall();
       if (this.closed) return;
-      this.publish({ status: "reconnecting", selfId: null, presentation: null, presentRequests: [] });
+      this.publish({ status: "reconnecting", selfId: null, presentation: null, presentRequests: [], callChat: [] });
       const delay = Math.min(10_000, 1000 * 2 ** this.retry++);
       this.retryTimer = window.setTimeout(() => this.connect(), delay);
     };
@@ -213,7 +224,9 @@ export class PresenceClient {
           counts: msg.counts,
           presentation: null,
           presentRequests: [],
+          callChat: [],
         });
+        this.callChatTable = null;
         break;
       }
       case "counts":
@@ -297,9 +310,19 @@ export class PresenceClient {
         this.publish({});
         break;
       }
-      case "call":
+      case "call": {
         this.lastCall = msg;
+        // Leaving the call (or moving to another table) empties the meeting chat.
+        const table = msg.call ? `${msg.call.floor}#${msg.call.table}` : null;
+        if (table !== this.callChatTable) {
+          this.callChatTable = table;
+          if (this.snapshot.callChat.length > 0) this.publish({ callChat: [] });
+        }
         this.callHandler?.(msg);
+        break;
+      }
+      case "call_chat":
+        this.publish({ callChat: [...this.snapshot.callChat, { kind: "chat" as const, id: `m${msg.msg.id}`, msg: msg.msg }].slice(-MAX_CALL_CHAT) });
         break;
       case "signal":
         this.callHandler?.(msg);

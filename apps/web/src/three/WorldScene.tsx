@@ -3,6 +3,7 @@ import {
   FLOOR_LAYOUTS,
   NPCS,
   NPC_SPOTS,
+  STROLL_SPEED,
   WALK_SPEED,
   constrainToWorld,
   promptZones,
@@ -17,9 +18,9 @@ import {
   type PromptZone,
 } from "@mmivf/shared";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import * as THREE from "three";
-import { readMoveVector } from "../input/controls";
+import { isHurrying, readMoveVector } from "../input/controls";
 import type { Bubble, PeekView, PlayerView, PresenceClient } from "../net/presence";
 import { Avatar, type Motion } from "./Avatar";
 import { Elevator } from "./Building";
@@ -27,6 +28,9 @@ import { Lab, MEZZ_DROP, PEEK_OFFSET } from "./floors/Lab";
 import { Lobby } from "./floors/Lobby";
 import { Plant } from "./floors/Plant";
 import { Rooftop } from "./floors/Rooftop";
+import { RealProps } from "./floors/RealProps";
+import { setFill, zone } from "./lightmap";
+import { REALISTIC } from "./realistic";
 import { StaticBatch } from "./StaticBatch";
 import { AdaptiveQuality, useQuality } from "./quality";
 import { TagProjector, TagRegistry, useTagAnchor } from "./nametags";
@@ -36,11 +40,30 @@ const SELF_TAG = "self";
 const NPC_TAG = "npc";
 
 const NPC_LOOKS: Record<FloorNumber, Look> = {
-  1: { gender: "female", skin: "light", hair: "hijab", outfit: "blazer", accessory: "headset", color: "moss" },
-  2: { gender: "female", skin: "tan", hair: "bun", outfit: "labcoat", accessory: "glasses", color: "olive" },
-  3: { gender: "male", skin: "brown", hair: "short", outfit: "uniform", accessory: "hardhat", color: "navy" },
-  4: { gender: "male", skin: "tan", hair: "curly", outfit: "casual", accessory: "none", color: "sage" },
+  1: { gender: "female", skin: "light", hair: "hijab", outfit: "blazer", accessory: "headset", color: "moss", character: "woman-hijab" },
+  2: { gender: "female", skin: "tan", hair: "bun", outfit: "labcoat", accessory: "glasses", color: "olive", character: "woman-lab" },
+  3: { gender: "male", skin: "brown", hair: "short", outfit: "uniform", accessory: "hardhat", color: "navy", character: "man-worker" },
+  4: { gender: "male", skin: "tan", hair: "curly", outfit: "casual", accessory: "none", color: "sage", character: "man-jacket" },
 };
+
+/** Follow camera: height, distance behind the guest, and where it looks (height, metres ahead). */
+interface View { height: number; back: number; lookY: number; ahead: number }
+function viewFor(floor: FloorNumber, x: number, z: number, portrait: boolean): View {
+  // Inside the floor-2 corridor the camera comes down under the ceiling, between the walls.
+  if (floor === 2 && x > 10.4 && z < 1.6) return { height: 2.45, back: portrait ? 5.6 : 4.6, lookY: 1.55, ahead: 4 };
+  if (REALISTIC) {
+    // Over the shoulder and under the ceilings, the way a visitor sees the rooms.
+    if (floor === 1 && z < -24.2) return { height: 3.3, back: portrait ? 8 : 6, lookY: 1.7, ahead: 5 };
+    if (floor === 1 && z < -11.2) return { height: 2.5, back: portrait ? 5.4 : 4.3, lookY: 1.55, ahead: 4 };
+    if (floor === 4) return { height: portrait ? 3.5 : 3.05, back: portrait ? 8.6 : 6.6, lookY: 1.95, ahead: 7 };
+    if (floor !== 1) return { height: portrait ? 3.8 : 3.4, back: portrait ? 9 : 6.6, lookY: 1.35, ahead: 4 };
+  }
+  // Higher and further back on portrait screens so more of the floor fits.
+  if (floor === 1) return { height: portrait ? 5.4 : 3.4, back: portrait ? 10 : 6.5, lookY: portrait ? 4 : 3.2, ahead: 8 };
+  // The roof is about the view: a lower camera keeps the sky and the city in the picture.
+  if (floor === 4) return { height: portrait ? 7.6 : 5.8, back: portrait ? 11 : 9.5, lookY: 2.2, ahead: 7 };
+  return { height: portrait ? 12 : 9.5, back: portrait ? 12 : 10.5, lookY: 0.8, ahead: 1 };
+}
 
 function lerpAngle(from: number, to: number, t: number): number {
   let d = (to - from) % (Math.PI * 2);
@@ -106,9 +129,11 @@ function LocalPlayer({
   useFrame((state, rawDt) => {
     const dt = Math.min(rawDt, 0.1);
     const dir = seat ? { x: 0, z: 0 } : readMoveVector();
-    const mag = Math.min(1, Math.hypot(dir.x, dir.z));
-    if (mag > 0.05) {
-      pos.current = constrainToWorld({ x: pos.current.x + dir.x * WALK_SPEED * dt, z: pos.current.z + dir.z * WALK_SPEED * dt }, layout);
+    // Motion speed is relative to WALK_SPEED; the realistic look strolls unless asked to run.
+    const pace = REALISTIC && !isHurrying() ? STROLL_SPEED / WALK_SPEED : 1;
+    const mag = Math.min(1, Math.hypot(dir.x, dir.z)) * pace;
+    if (mag > 0.05 * pace) {
+      pos.current = constrainToWorld({ x: pos.current.x + dir.x * WALK_SPEED * pace * dt, z: pos.current.z + dir.z * WALK_SPEED * pace * dt }, layout);
       ry.current = lerpAngle(ry.current, Math.atan2(dir.x, dir.z), 1 - Math.exp(-dt * 14));
     }
     motion.current.speed += (mag - motion.current.speed) * (1 - Math.exp(-dt * 10));
@@ -144,17 +169,13 @@ function LocalPlayer({
       sent.current = { x, z, ry: r, at: now };
     }
 
-    // Follow camera; higher and further back on portrait screens so more of the floor fits.
-    const portrait = size.width < size.height;
-    const lobby = floor === 1;
-    const height = lobby ? (portrait ? 5.4 : 3.4) : portrait ? 12 : 9.5;
-    const back = lobby ? (portrait ? 10 : 6.5) : portrait ? 12 : 10.5;
+    const view = viewFor(floor, pos.current.x, pos.current.z, size.width < size.height);
     const k = placedCamera.current ? 1 - Math.exp(-dt * 5) : 1;
     placedCamera.current = true;
     camera.position.x += (pos.current.x - camera.position.x) * k;
-    camera.position.y += (height - camera.position.y) * k;
-    camera.position.z += (pos.current.z + back - camera.position.z) * k;
-    lookAt.current.lerp(scratch.current.set(pos.current.x, lobby ? (portrait ? 4 : 3.2) : 0.8, pos.current.z - (lobby ? 8 : 1)), k);
+    camera.position.y += (view.height - camera.position.y) * k;
+    camera.position.z += (pos.current.z + view.back - camera.position.z) * k;
+    lookAt.current.lerp(scratch.current.set(pos.current.x, view.lookY, pos.current.z - view.ahead), k);
     camera.lookAt(lookAt.current);
   });
 
@@ -246,6 +267,8 @@ function Guide({ floor, tags, selfPos, onTalk }: { floor: FloorNumber; tags: Tag
   const last = useRef(-Infinity);
   const motion = useRef<Motion>({ speed: 0 });
   useFrame((_, dt) => {
+    // Greets with a wave for as long as the first seconds of its line.
+    motion.current.wave = performance.now() - last.current < 2600;
     const me = selfPos.current;
     const g = group.current;
     if (!me || !g) return;
@@ -305,19 +328,20 @@ function StationMarkers({ floor, active }: { floor: FloorNumber; active: string 
  * the hundreds of static meshes; batched so they cost a few dozen draw calls. `lang` is part of the
  * batch key because translated labels change the static content.
  */
-const Environment = memo(function Environment({ floor, selfPos, lang, meetingStage }: { floor: FloorNumber; selfPos: RefObject<{ x: number; z: number }>; lang: Lang; meetingStage: HTMLVideoElement | HTMLCanvasElement | null }) {
+export const Environment = memo(function Environment({ floor, selfPos, lang, meetingStage }: { floor: FloorNumber; selfPos: RefObject<{ x: number; z: number }>; lang: Lang; meetingStage: HTMLVideoElement | HTMLCanvasElement | null }) {
+  const baked = floor === 2 ? "lab" : floor === 3 ? "plant" : floor === 1 && REALISTIC ? "lobby" : null;
+  // Runs after the batch has decided whether the zone's baked light is usable.
+  useEffect(() => setFill(baked), [baked, lang]);
   return (
-    <>
-      <StaticBatch key={`${floor}:${lang}`}>
+    <StaticBatch key={`${floor}:${lang}`}>
+      <group userData={baked ? zone(baked) : {}}>
         {floor === 1 && <Lobby selfPos={selfPos} />}
         {floor === 2 && <Lab selfPos={selfPos} meetingStage={meetingStage} />}
-        {floor === 3 && <Plant />}
-        {floor === 4 && <Rooftop lang={lang} />}
-      </StaticBatch>
-      <StaticBatch key={`elevator:${floor}`}>
+        {floor === 3 && <Plant selfPos={selfPos} />}
+        {floor === 4 && <Rooftop lang={lang} selfPos={selfPos} />}
         <Elevator floor={floor} selfPos={selfPos} />
-      </StaticBatch>
-    </>
+      </group>
+    </StaticBatch>
   );
 });
 
@@ -335,6 +359,7 @@ export function WorldScene({
   activeStation,
   speaking,
   meetingStage,
+  paused = false,
 }: {
   client: PresenceClient;
   floor: FloorNumber;
@@ -353,6 +378,8 @@ export function WorldScene({
   speaking: ReadonlySet<string> | null;
   /** The presentation shown on the owner meeting room's screen (only while seated at that table). */
   meetingStage: HTMLVideoElement | HTMLCanvasElement | null;
+  /** The full-screen meeting covers the scene: stop rendering it (a big saving on phones). */
+  paused?: boolean;
 }) {
   const { t, tr, lang } = useI18n();
   const [tags] = useState(() => new TagRegistry());
@@ -390,6 +417,8 @@ export function WorldScene({
       <Canvas
         className="stage-canvas"
         dpr={dpr}
+        shadows="percentage"
+        frameloop={paused ? "never" : "always"}
         camera={{ fov: 50, position: [0, 10, 18], near: 0.1, far: 500 }}
         gl={{ antialias: true, powerPreference: "high-performance", stencil: false }}
         onCreated={({ gl }) => {
@@ -401,6 +430,11 @@ export function WorldScene({
         {floor !== 4 && floor !== 1 && <fog attach="fog" args={[background, 28, 70]} />}
         <group key={sceneKey}>
           <Environment floor={floor} selfPos={selfPos} lang={lang} meetingStage={meetingStage} />
+          {REALISTIC && (
+            <Suspense fallback={null}>
+              <RealProps floor={floor} selfPos={selfPos} />
+            </Suspense>
+          )}
           <StationMarkers floor={floor} active={activeStation} />
           <LocalPlayer client={client} look={look} tags={tags} layout={layout} zones={zones} onPrompt={promptForScene} selfPos={selfPos} floor={floor} seat={players.find((p) => p.id === selfId)?.seat ?? null} />
           <Guide floor={floor} tags={tags} selfPos={selfPos} onTalk={say} />

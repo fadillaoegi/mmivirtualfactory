@@ -237,8 +237,20 @@ export function Stage({ at, view, selfId, state, presence, onSource }: { at: Tab
 }
 
 /** Present / stop buttons for the meeting bar, plus the presenter's start button and PDF picker. */
-export function PresentControls({ at, view, selfId, host, call, state, presence }: { at: TableRef; view: PresentationView | null; selfId: string | null; host: boolean; call: CallClient; state: CallSnapshot; presence: PresenceClient }) {
+export function PresentControls({ at, view, selfId, host, call, state, presence, toolbar = false }: { at: TableRef; view: PresentationView | null; selfId: string | null; host: boolean; call: CallClient; state: CallSnapshot; presence: PresenceClient; /** Zoom-style toolbar: icon above label. */ toolbar?: boolean }) {
   const { t, tr } = useI18n();
+  const cls = (base: string) => (toolbar ? `${base} call-btn` : base);
+  const face = (icon: string, label: string) =>
+    toolbar ? (
+      <>
+        <span className="call-icon" aria-hidden="true">{icon}</span>
+        <span className="btn-label">{label}</span>
+      </>
+    ) : (
+      <>
+        {icon} {label}
+      </>
+    );
   const [menu, setMenu] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<L | string | null>(null);
@@ -275,8 +287,8 @@ export function PresentControls({ at, view, selfId, host, call, state, presence 
     <>
       {!view && (
         <span className="present-anchor">
-          <button type="button" className="btn btn--ghost" aria-expanded={menu} onClick={() => setMenu(!menu)}>
-            🖥 {host ? t("present") : t("askPresent")}
+          <button type="button" className={cls("btn btn--ghost zm-share")} aria-expanded={menu} onClick={() => setMenu(!menu)}>
+            {face("🖥", host ? t("present") : t("askPresent"))}
           </button>
           {menu && (
             <span className="panel present-menu" role="menu" data-testid="present-menu">
@@ -292,8 +304,8 @@ export function PresentControls({ at, view, selfId, host, call, state, presence 
         </span>
       )}
       {isPresenter && view?.mode === "screen" && !state.screen && (
-        <button type="button" className="btn btn--primary" disabled={state.starting === "screen"} onClick={() => void call.startScreen()}>
-          ▣ {t("startScreen")}
+        <button type="button" className={cls("btn btn--primary")} disabled={state.starting === "screen"} onClick={() => void call.startScreen()}>
+          {face("▣", t("startScreen"))}
         </button>
       )}
       {isPresenter && view?.mode === "pdf" && (
@@ -310,14 +322,14 @@ export function PresentControls({ at, view, selfId, host, call, state, presence 
               e.target.value = "";
             }}
           />
-          <button type="button" className="btn btn--primary" disabled={uploading} onClick={() => file.current?.click()}>
-            📄 {uploading ? t("uploading") : view.file ? t("anotherPdf") : t("choosePdf")}
+          <button type="button" className={cls("btn btn--primary")} disabled={uploading} onClick={() => file.current?.click()}>
+            {face("📄", uploading ? t("uploading") : view.file ? t("anotherPdf") : t("choosePdf"))}
           </button>
         </>
       )}
       {view && (isPresenter || host) && (
-        <button type="button" className="btn btn--ghost" onClick={stop}>
-          ⏹ {t("stopPresenting")}
+        <button type="button" className={cls("btn btn--ghost btn--danger")} onClick={stop}>
+          {face("⏹", t("stopPresenting"))}
         </button>
       )}
       {uploadError && (

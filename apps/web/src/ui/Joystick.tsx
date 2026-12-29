@@ -20,6 +20,7 @@ export function Joystick() {
     let dx = e.clientX - o.x;
     let dy = e.clientY - o.y;
     const len = Math.hypot(dx, dy);
+    input.hurry.stick = len > RADIUS * 1.7;
     if (len > RADIUS) {
       dx = (dx / len) * RADIUS;
       dy = (dy / len) * RADIUS;
@@ -36,6 +37,7 @@ export function Joystick() {
     if (knobRef.current) knobRef.current.style.transform = "translate(0px, 0px)";
     input.joystick.x = 0;
     input.joystick.z = 0;
+    input.hurry.stick = false;
   }
 
   return (

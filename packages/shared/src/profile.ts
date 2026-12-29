@@ -97,6 +97,13 @@ export const ACCESSORY_LABELS: Record<Accessory, L> = {
   hardhat: l("Helm Safety", "Hard Hat"),
 };
 
+/** Finished people of the realistic look; `look` is the closest drawn avatar, for the standard look. */
+export const CHARACTER_IDS = [
+  "woman-hijab", "woman-casual", "woman-suit", "woman-lab", "woman-worker",
+  "man-shirt", "man-jacket", "man-kurta", "man-suit", "man-lab", "man-hygiene", "man-worker",
+] as const;
+export type CharacterId = (typeof CHARACTER_IDS)[number];
+
 export const lookSchema = z.strictObject({
   // Default keeps looks saved before the gender option existed valid.
   gender: z.enum(GENDERS).default("female"),
@@ -105,8 +112,35 @@ export const lookSchema = z.strictObject({
   outfit: z.enum(OUTFITS),
   accessory: z.enum(ACCESSORIES),
   color: z.enum(COLOR_IDS),
+  /** Set when a guest picked a finished person; otherwise the closest one is derived. */
+  character: z.enum(CHARACTER_IDS).optional(),
 });
 export type Look = z.infer<typeof lookSchema>;
+
+export const CHARACTERS: Record<CharacterId, { name: L; look: Look }> = {
+  "woman-hijab": { name: l("Hijab", "Hijab"), look: { gender: "female", skin: "light", hair: "hijab", outfit: "casual", accessory: "none", color: "olive" } },
+  "woman-casual": { name: l("Kasual", "Casual"), look: { gender: "female", skin: "light", hair: "long", outfit: "casual", accessory: "none", color: "cream" } },
+  "woman-suit": { name: l("Blazer", "Blazer"), look: { gender: "female", skin: "light", hair: "bun", outfit: "blazer", accessory: "none", color: "charcoal" } },
+  "woman-lab": { name: l("Seragam Lab", "Lab Uniform"), look: { gender: "female", skin: "tan", hair: "bun", outfit: "labcoat", accessory: "none", color: "white" } },
+  "woman-worker": { name: l("Produksi", "Production"), look: { gender: "female", skin: "light", hair: "short", outfit: "uniform", accessory: "hardhat", color: "navy" } },
+  "man-shirt": { name: l("Kemeja", "Shirt"), look: { gender: "male", skin: "tan", hair: "short", outfit: "casual", accessory: "none", color: "teal" } },
+  "man-jacket": { name: l("Jaket", "Jacket"), look: { gender: "male", skin: "light", hair: "short", outfit: "casual", accessory: "none", color: "terra" } },
+  "man-kurta": { name: l("Koko & Peci", "Koko & Cap"), look: { gender: "male", skin: "brown", hair: "bald", outfit: "casual", accessory: "none", color: "white" } },
+  "man-suit": { name: l("Jas", "Suit"), look: { gender: "male", skin: "light", hair: "short", outfit: "blazer", accessory: "none", color: "charcoal" } },
+  "man-lab": { name: l("Jas Lab", "Lab Coat"), look: { gender: "male", skin: "tan", hair: "short", outfit: "labcoat", accessory: "none", color: "white" } },
+  "man-hygiene": { name: l("Masker & Hairnet", "Mask & Hairnet"), look: { gender: "male", skin: "tan", hair: "short", outfit: "apron", accessory: "hairnet", color: "sage" } },
+  "man-worker": { name: l("Produksi", "Production"), look: { gender: "male", skin: "brown", hair: "short", outfit: "uniform", accessory: "hardhat", color: "navy" } },
+};
+
+/** The finished person a look stands for: the picked one, or the closest match. */
+export function characterFor(look: Look): CharacterId {
+  if (look.character) return look.character;
+  const score = (id: CharacterId) => {
+    const c = CHARACTERS[id].look;
+    return (c.gender === look.gender ? 16 : 0) + ((c.hair === "hijab") === (look.hair === "hijab") ? 8 : 0) + (c.accessory === look.accessory ? 4 : 0) + (c.outfit === look.outfit ? 3 : 0) + (c.hair === look.hair ? 1 : 0) + (c.color === look.color ? 0.5 : 0);
+  };
+  return CHARACTER_IDS.reduce((best, id) => (score(id) > score(best) ? id : best));
+}
 
 export const DEFAULT_LOOK: Look = {
   gender: "female",

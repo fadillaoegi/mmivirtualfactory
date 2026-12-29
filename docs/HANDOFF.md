@@ -4,7 +4,128 @@
 > Baca juga: `README.md` (cara run & arsitektur) dan memory Claude di
 > `~/.claude/projects/-Users-boo-Github-project-web-mmivirtualfactory/memory/`.
 
-## Status terakhir — 2026-11-26 (Standard `.gitignore` updated)
+## Status terakhir — 2026-12-29, night (Claude, realistic look on ALL floors)
+
+User: "oke kerjakan dulu point 2 ya" = finish the realistic version (more characters, workers with helmets,
+all floors, relaxed walking). **Open with `?realistic`**; without it the app keeps the old look.
+Details and rebuild steps: `docs/RENDERING.md`, "Realistic look (preview)".
+
+- People: 12 finished characters, picked at check-in by portrait (`ui/Creator.tsx`, `profile.ts`: `CHARACTERS`,
+  optional `look.character`, so **the server must be restarted/rebuilt**). Guides: hijab, lab, helmeted worker, jacket.
+- Walking is a stroll (1.9 m/s); Shift, right trigger or a far-pulled joystick runs (4.2 m/s).
+- Rooms: `floors/Real{Annex,Lab,Plant,Roof,Props}.tsx`, `realParts.tsx`, `realWarehouse.tsx`, `three/Props.tsx`;
+  files in `public/{characters,props,surfaces,lightmaps}`; tools `characters.mjs`, `props.mjs`, `surfaces.mjs`.
+- Same plan, collision and main objects as before. Small invented details, not taken from the real factory: wall lamps
+  by the roof lift, touch screens and stack lights on the machines, pipe route, lift cabin, hanging lamps
+  in the owner's room, ceiling and column layout.
+- The city around the roof is a stock photo of Johannesburg, a stand-in until the user sends a photo.
+- Things that would hide the guest from the lower camera step aside: floor-3 racks and filling/capping machines,
+  the north lab bench, the mezzanine sign by the floor-2 lift (that one in both looks).
+- Found and fixed on the way (both looks): the lobby's live floor reflection kept rendering in the warehouse and
+  even in the light tier (drei shows the mesh again every frame), so it is now unmounted there. Warehouse
+  39 -> 60 fps. In the production build the server's CSP blocked the textures inside `public/props/*.glb`
+  (invisible in dev); `three/Props.tsx` now loads them as plain images. The CSP itself is unchanged.
+- Checks: typecheck of all packages; tests 26 + 21 + 7 = 54 pass (2 new for the characters); web and server build.
+  Production build on :2690 in Chrome with `?realistic`: check-in with a picked person, lift to all floors, no
+  console errors. Dev app: two guests, corridor and warehouse and back. Harness: sitting at owner, lab and
+  roof tables, portrait phone view, the standard look on every floor.
+- Speed on this Mac with 6 people: floors 2, 3 and warehouse 60 fps, lobby 57, roof 58 (the quality controller lowers
+  the resolution a little in the lobby and on the roof). Phone emulation (4x CPU throttle,
+  GPU not throttled): 59-60 fps on every floor.
+- NOT tested: real phones, Safari, Firefox, a video meeting in the realistic look, many visitors at once.
+- App state: STOPPED (servers, Postgres container and Docker Desktop were started for QA only).
+- Waiting for the user: contents of rooms 101-106; photos of factory and uniforms (no MMI logo on clothes yet);
+  which invented lobby items to remove (monitors, phone, brochures, vase, pots, extinguisher, CCTV, rugs, ceiling
+  strips, chair shape, window view, TV content); whether to commit. Nothing is committed.
+
+## Earlier — 2026-12-29, later (Claude, realistic look PREVIEW of the lobby)
+
+User asked for avatars and building "more realistic, like GTA V", and approved ("ya lanjut") a sample:
+the lobby with 3 characters (male guest, lab staff, receptionist with hijab), free downloads from Microsoft
+Rocketbox (MIT) and Poly Haven (CC0), old avatars kept until they approve.
+**Open with `?realistic`**: `http://127.0.0.1:5390/?realistic`. Without it the app looks as before.
+Details, sources and rebuild steps: `docs/RENDERING.md`, section "Realistic look (preview)".
+
+- New: `three/{realistic.ts,Human.tsx,SelfEnvironment.tsx}`, `three/floors/LobbyDetails.tsx`,
+  `public/characters/` (4.4 MB), `public/surfaces/` (0.5 MB), `public/lightmaps/lobby-*.webp`,
+  `apps/web/tools/{characters,surfaces}.mjs`. The downloaded originals are NOT in the repo.
+- Changed: `Avatar.tsx` (chooses block or realistic person), `Lobby.tsx`, `LobbyAnnex.tsx`, `Building.tsx`,
+  `surfaces.tsx` (`photo-*` kinds), `foliage.tsx` (`ovate` leaves), `lightmap.ts` + `bake.tsx` + `vite.config.ts`
+  (zone `lobby`, area lights), `WorldScene.tsx`, `Creator.tsx`.
+- Limits of the sample: every look maps to one of 3 characters (other check-in choices have no effect);
+  women always get the hijab character; floors 2-4, corridor and warehouse keep their current rooms.
+- Checks: typecheck, 52 tests, web build pass. Real app in Chrome: check-in, run, idle, corridor, warehouse,
+  lift to floors 2-4, second guest. Sitting and waving checked in a harness. 60 fps with 6 people at 1.75 DPR
+  and in a phone emulation (4x CPU throttle; its GPU is not throttled). Not tested: real phones, Safari, Firefox.
+- Next, if approved: 10-12 characters and a new check-in picker, then floors 2-4. Ask for photos of the real
+  factory and uniforms. App state: STOPPED. Nothing committed.
+
+## Earlier — 2026-12-29 (Claude, 11 rendering techniques DONE)
+
+No active request. User asked for skeleton animation, texture/normal mapping, sky dome, camera
+projection, parallax, alpha cutout, sprite animation, light baking, shadow mapping and planar
+reflection; the placement table was approved ("ya lanjut", "lanjut sampai selesai").
+**Read `docs/RENDERING.md`** for where each one lives, the rules, and how to re-bake light.
+App state: STOPPED (dev server, Postgres container and Docker Desktop were started for QA only).
+Changes are uncommitted, together with the 2026-11-29 meeting work.
+
+- New: `three/{surfaces,foliage,sprites,projections,sky,KeyLight,SkinnedRig}.tsx`, `three/lightmap.ts`,
+  `three/lightmaps.json`, `public/lightmaps/*.webp` (6 files, ~270 KB), `bake.html`, `src/bake.tsx`,
+  dev-only `lightmapSink` plugin in `vite.config.ts`, devDependency `three-mesh-bvh` (bake tool only).
+- Changed: `StaticBatch.tsx` (merges shared textures; `prepare` pass: baked light, metric UVs, shadow
+  flags; `TOGGLED`), `Avatar.tsx` (parts tagged for the skeleton; looks unchanged), all floors, `WorldScene.tsx`.
+- Camera changes the user has been told about: the rooftop camera is lower (sky was never in view
+  before) and the camera comes down to eye level inside the floor-2 corridor.
+- Also fixed: the service door opened onto a solid panel and closed on the follow camera (now a real
+  opening that shows the corridor); lift interior glow was behind the wall on floors 2–4; hair
+  poked through the hard hat; mezzanine sign was cut by the wall.
+- Checks: typecheck clean; tests 24 + 21 + 7 = 52 pass; web build OK. Real app walked end to end in
+  Chrome (check-in, lift to all floors, corridor, warehouse). Every floor 60 fps at 1.75 DPR on this
+  Mac, and 60 fps in a phone emulation with 4× CPU throttle (the GPU is not throttled there).
+- Not verified: real phones, Safari/Firefox. Rooms 101–106 still wait for the user's description.
+
+## Earlier — 2026-11-29 (Claude, Zoom-style meeting from Ghostel M27 DONE)
+
+No active request. User: "ada update fitur tentang fitur zoom pada ghostel, kamu ikuti yaa fitur
+bagian zoom nya". Ported Ghostel M27 (`.kiro/specs/m27-zoom-meeting`, read-only reference).
+App state: STOPPED — dev servers and the Postgres container were started only for tests/QA and
+stopped again (`docker compose stop`; data kept). Note: `pnpm` is not on PATH in this shell; use
+`corepack pnpm …` (for `pnpm dev`, whose script calls bare `pnpm`, a shim made with
+`corepack enable --install-directory <dir> pnpm` was put first on PATH).
+
+- Protocol (`packages/shared/src/protocol.ts`): client `call_chat {text}`, server `call_chat {msg}`,
+  ErrorCode `call_chat`.
+- Server (`apps/server/src/realtime/hub.ts`): `onCallChat` — not seated → error `call_chat`
+  (nothing delivered); text via `validateChat`; shared per-guest bucket (`takeChatToken`, refactored
+  out of `onChat`); sent only to `callMembers(floor, table)`; never stored, never a bubble. Test in
+  `apps/server/test/meetings.test.ts` (members only; standing guest / other table get nothing;
+  not-seated refused; invalid text; rate limit).
+- Client (`apps/web/src/net/presence.ts`): `callChat` in the snapshot (max 200), `sendCallChat`;
+  emptied when the call ends or changes table, on welcome and on reconnect.
+- `apps/web/src/ui/MeetingView.tsx` rewritten Zoom-style (dark): top bar (title, count, status,
+  phone Leave), 16:9 gallery (`data-count` 1–9), presentation fills the main area with a filmstrip
+  above, bottom toolbar (Mute/Unmute, Start/Stop Video | Participants, Chat + unread badge, Present
+  controls via `PresentControls toolbar`, Sound, Factory fold | red Leave), sidebar Chat ("To:
+  Everyone"; Esc leaves the field only) or Participants (host marked). Host present requests,
+  errors and device hints kept. The tree keeps one shape folded/unfolded so the Stage never remounts
+  (verified: slide page 2 survives fold/unfold; mini stage while folded).
+- `apps/web/src/ui/Factory.tsx`: fold state lifted (`meetingFolded`, reset per meeting). While full
+  screen: HUD, hint, floor chat, joystick/action button hidden; E/Space don't stand you up;
+  `WorldScene paused` → Canvas `frameloop="never"`.
+- `apps/web/src/styles.css`: old light meeting block replaced by `.zm` rules (#1a1a1a/#242424,
+  green #23d959, red #e5383b, blue #0e72ed). Phones (≤820px or short landscape): Leave top right,
+  status dot only, Sound hidden, six toolbar buttons share the width, sidebar as full sheet, 3 tiles
+  stacked. Hover styles only for `(hover: hover)`.
+- `apps/web/src/i18n.tsx`: Zoom strings ID/EN (Bisukan/Mute, Mulai Video/Start Video, Peserta,
+  Chat meeting, Keluar/Leave, Pabrik/Factory, Ke: Semua/To: Everyone …).
+- QA (headed Playwright; scripts in the session scratchpad `qa-zoom.mjs`, `qa-present.mjs`): two
+  seated guests chat (unread badge 1); standing guest sees nothing; Esc/E/Space keep you seated;
+  participants; fold/unfold; phone gallery/chat/folded/top Leave; chat empty after re-sitting; PDF
+  slides with filmstrip + folded mini stage. Screenshots looked at.
+- Checks: typecheck clean; tests 24 shared + 21 server + 7 web = 52 pass; web build OK.
+- Not verified: real phones, real cameras/mics with other people.
+
+## Earlier — 2026-11-26 (Standard `.gitignore` updated)
 
 No active request. Latest completed: updated `.gitignore` to a comprehensive standard template
 for this Node.js / TypeScript / pnpm / Vite / Vitest / Playwright monorepo + Python/Swift report

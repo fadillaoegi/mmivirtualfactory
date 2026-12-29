@@ -301,6 +301,8 @@ export class PresenceHub {
       }
       case "chat":
         return this.onChat(conn, msg.text);
+      case "call_chat":
+        return this.onCallChat(conn, msg.text);
       case "floor":
         return this.changeFloor(conn, msg.floor as FloorNumber);
       case "sit":
@@ -588,12 +590,8 @@ export class PresenceHub {
     if (target) this.send(target, { t: "signal", from: conn.publicId, data });
   }
 
-  private onChat(conn: Connection, raw: string): void {
-    const text = validateChat(raw);
-    if (!text.ok) {
-      this.send(conn, { t: "error", code: "chat_invalid", message: text.message });
-      return;
-    }
+  /** Shared per-guest chat bucket (floor chat and meeting chat draw from the same tokens). */
+  private takeChatToken(conn: Connection): boolean {
     const now = this.opts.now();
     const bucket = this.chatBuckets.get(conn.guestId) ?? { tokens: this.opts.chatBurst, at: now };
     bucket.tokens = Math.min(this.opts.chatBurst, bucket.tokens + (now - bucket.at) / 1000 / this.opts.chatRefillSeconds);
@@ -601,9 +599,41 @@ export class PresenceHub {
     this.chatBuckets.set(conn.guestId, bucket);
     if (bucket.tokens < 1) {
       this.send(conn, { t: "error", code: "chat_rate_limited", message: l("Pelan-pelan ya, tunggu sebentar sebelum kirim lagi.", "Slow down a moment before sending again.") });
-      return;
+      return false;
     }
     bucket.tokens -= 1;
+    return true;
+  }
+
+  /**
+   * Meeting chat (Zoom's default): only the members of the sender's table call receive it. It is
+   * never broadcast to the floor, never a speech bubble and never stored — you see what is said
+   * while you are in the meeting.
+   */
+  private onCallChat(conn: Connection, raw: string): void {
+    if (!conn.seat) {
+      // A click can race standing up: tell the guest, nothing is delivered.
+      this.send(conn, { t: "error", code: "call_chat", message: l("Duduk di meja meeting dulu untuk memakai chat meeting.", "Sit at a meeting table to use the meeting chat.") });
+      return;
+    }
+    const text = validateChat(raw);
+    if (!text.ok) {
+      this.send(conn, { t: "error", code: "chat_invalid", message: text.message });
+      return;
+    }
+    if (!this.takeChatToken(conn)) return;
+    const msg: ChatMessage = { id: String(++this.chatSeq), from: conn.publicId, name: conn.profile.name, text: text.value, at: this.opts.clock() };
+    const frame = JSON.stringify({ t: "call_chat", msg } satisfies ServerMessage);
+    for (const c of this.callMembers(conn.floor, conn.seat.table)) this.sendRaw(c, frame);
+  }
+
+  private onChat(conn: Connection, raw: string): void {
+    const text = validateChat(raw);
+    if (!text.ok) {
+      this.send(conn, { t: "error", code: "chat_invalid", message: text.message });
+      return;
+    }
+    if (!this.takeChatToken(conn)) return;
     const msg: ChatMessage = { id: String(++this.chatSeq), from: conn.publicId, name: conn.profile.name, text: text.value, at: this.opts.clock() };
     const history = this.chat.get(conn.floor) as ChatMessage[];
     history.push(msg);

@@ -2,6 +2,10 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { applyLightmap } from "./lightmap";
+import { REALISTIC } from "./realistic";
+import { metricUVs, type SurfaceKind } from "./surfaces";
 
 /**
  * Marks an object whose transform, visibility or material is changed at runtime (doors, conveyor
@@ -9,29 +13,40 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
  * into meshes parented to it, so they still follow it.
  */
 export const LIVE = Object.freeze({ live: true });
+/** A LIVE object that only appears and disappears, never moves (walls that hide): it can keep baked light. */
+export const TOGGLED = Object.freeze({ live: true, fixed: true });
 
 /** `?nobatch` turns batching off, for comparing frames and debugging. */
 const DISABLED = typeof location !== "undefined" && new URLSearchParams(location.search).has("nobatch");
 
 const PLAIN_MATERIALS: readonly object[] = [THREE.MeshStandardMaterial.prototype, THREE.MeshBasicMaterial.prototype, THREE.MeshPhysicalMaterial.prototype];
-const ATTRIBUTES = ["position", "normal", "uv"] as const;
+const ATTRIBUTES = ["position", "normal", "uv", "uv1"] as const;
 const CELL = 10;
 const scratch = new THREE.Vector3();
 
-/** Only plain, opaque, untextured meshes are merged; everything else keeps rendering as-is. */
+/** Only plain, opaque meshes are merged, textured ones if their maps are shared (`Surface`, `Leaves`). */
 function mergeable(object: THREE.Object3D): object is THREE.Mesh<THREE.BufferGeometry, THREE.Material> {
   if (!(object instanceof THREE.Mesh) || object instanceof THREE.InstancedMesh || object instanceof THREE.SkinnedMesh) return false;
   const material = object.material as THREE.Material | THREE.Material[];
   if (Array.isArray(material) || !PLAIN_MATERIALS.includes(Object.getPrototypeOf(material))) return false;
   const m = material as THREE.MeshStandardMaterial;
-  if (m.transparent || m.map || m.alphaMap || m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) return false;
+  if (m.transparent || (m.map && !m.userData["surface"]) || m.alphaMap || m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) return false;
   if (object.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender || object.geometry.morphAttributes.position) return false;
   return object.geometry.getAttribute("position") !== undefined;
 }
 
-function materialKey(m: THREE.Material): string {
+function materialKey(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material>): string {
+  const m = mesh.material;
   const s = m as THREE.MeshPhysicalMaterial;
   return [
+    mesh.castShadow,
+    mesh.receiveShadow,
+    s.map?.uuid,
+    s.normalMap?.uuid,
+    s.roughnessMap?.uuid,
+    s.normalScale?.x,
+    s.lightMap?.uuid,
+    m.alphaTest,
     m.type,
     s.color?.getHexString(),
     s.emissive?.getHexString(),
@@ -68,6 +83,59 @@ function bake(mesh: THREE.Mesh, toRoot: THREE.Matrix4): THREE.BufferGeometry {
   return g;
 }
 
+const box = new THREE.Box3();
+const size = new THREE.Vector3();
+
+/** Tallest thing that casts a real-time shadow; walls and ceilings would only darken whole rooms. */
+const CASTER_TOP = 3.7;
+
+/**
+ * Realistic look: nothing made by hand has perfectly sharp edges, so furniture-sized boxes get a
+ * narrow rounded edge that catches the light. The lobby has its own (`Soft`).
+ */
+function bevel(o: THREE.Object3D): void {
+  if (o.userData["zone"] === "lobby") {
+    for (const child of o.children) for (const annex of findZones(child)) bevel(annex);
+    return;
+  }
+  if (o instanceof THREE.Mesh && o.geometry instanceof THREE.BoxGeometry && o.material instanceof THREE.MeshStandardMaterial && !o.material.transparent) {
+    const { width: w, height: h, depth: d } = o.geometry.parameters;
+    const least = Math.min(w, h, d);
+    if (least >= 0.025 && Math.max(w, h, d) < 7) o.geometry = new RoundedBoxGeometry(w, h, d, 1, Math.min(0.014, least * 0.28));
+  }
+  for (const child of o.children) bevel(child);
+}
+const findZones = (o: THREE.Object3D): THREE.Object3D[] => (o.userData["zone"] ? [o] : o.children.flatMap(findZones));
+
+/**
+ * One pass over a floor before merging: baked light, metre-sized texture coordinates, and which
+ * parts throw or catch shadows. Runs with batching disabled too, so both paths look the same.
+ */
+function prepare(root: THREE.Object3D): void {
+  root.updateWorldMatrix(true, true);
+  if (REALISTIC) bevel(root);
+  root.traverse((o) => {
+    if (o.userData["zone"]) applyLightmap(o);
+  });
+  root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh) || Array.isArray(o.material)) return;
+    const m = o.material as THREE.MeshStandardMaterial;
+    if (!m.isMeshStandardMaterial) return;
+    const kind = m.userData["surface"] as SurfaceKind | "card" | undefined;
+    if (kind && kind !== "card") {
+      const e = o.matrixWorld.elements;
+      metricUVs(o.geometry, o.getWorldScale(size), kind, Math.round(e[12]! * 31 + e[13]! * 57 + e[14]! * 101));
+    }
+    if (m.transparent) return;
+    o.receiveShadow = true;
+    if (o instanceof THREE.InstancedMesh) return;
+    o.geometry.computeBoundingBox();
+    box.copy(o.geometry.boundingBox!).applyMatrix4(o.matrixWorld).getSize(size);
+    const slab = size.x * size.z > 14;
+    o.castShadow = !slab && box.max.y < CASTER_TOP && box.max.y > 0.03 && box.min.y > -0.6;
+  });
+}
+
 type Batch = { merged: THREE.Mesh[]; hidden: THREE.Object3D[] };
 
 /**
@@ -101,7 +169,7 @@ function build(root: THREE.Object3D, batch: Batch): void {
     // sorting still work (one floor-wide mesh would always be drawn, behind walls or not).
     if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
     const c = scratch.copy(mesh.geometry.boundingSphere!.center).applyMatrix4(matrix);
-    const key = `${materialKey(mesh.material)}@${Math.floor(c.x / CELL)},${Math.floor(c.y / CELL)},${Math.floor(c.z / CELL)}`;
+    const key = `${materialKey(mesh)}@${Math.floor(c.x / CELL)},${Math.floor(c.y / CELL)},${Math.floor(c.z / CELL)}`;
     const entry = groups.get(key) ?? { material: mesh.material, items: [] };
     entry.items.push({ mesh, matrix });
     groups.set(key, entry);
@@ -122,6 +190,8 @@ function build(root: THREE.Object3D, batch: Batch): void {
     const merged = new THREE.Mesh(geometry, material);
     merged.userData["batched"] = true;
     merged.position.copy(pivot);
+    merged.castShadow = items[0]!.mesh.castShadow;
+    merged.receiveShadow = items[0]!.mesh.receiveShadow;
     merged.updateMatrix();
     merged.matrixAutoUpdate = false;
     root.add(merged);
@@ -137,14 +207,16 @@ function build(root: THREE.Object3D, batch: Batch): void {
 
 /**
  * Static batching for a floor: hundreds of hand-placed boxes and rods become a few dozen draw
- * calls, which is what keeps phones and integrated GPUs at a steady frame rate. Pixels are
- * unchanged — same geometry, same materials, same lights.
+ * calls, which is what keeps phones and integrated GPUs at a steady frame rate. Merging changes no
+ * pixels — same geometry, same materials, same lights.
  */
 export function StaticBatch({ children }: { children: ReactNode }) {
   const root = useRef<THREE.Group>(null);
   useLayoutEffect(() => {
     const group = root.current;
-    if (!group || DISABLED) return;
+    if (!group) return;
+    prepare(group);
+    if (DISABLED) return;
     const batch: Batch = { merged: [], hidden: [] };
     build(group, batch);
     return () => {

@@ -8,6 +8,7 @@ import { MeetingView } from "./MeetingView";
 import type { StageSource } from "./Presentation";
 import { WorldScene, type ScenePrompt } from "../three/WorldScene";
 import { Creator } from "./Creator";
+import { REALISTIC } from "../three/realistic";
 import { ActionButton, Joystick } from "./Joystick";
 import { Logo } from "./Logo";
 import { ChatPanel, ElevatorPanel, InfoCard } from "./Panels";
@@ -31,6 +32,12 @@ export function Factory({ profile, onProfile }: { profile: Profile; onProfile: (
   }, [client]);
   const snap = useSyncExternalStore(client.subscribe, client.getSnapshot);
   const seat = snap.players.find((p) => p.id === snap.selfId)?.seat ?? null;
+  /** Zoom-style: the meeting covers the window while seated, unless folded to see the factory. */
+  const [meetingFolded, setMeetingFolded] = useState(false);
+  const meetingKey = callState.call ? `${callState.call.floor}:${callState.call.table}` : null;
+  // Every new meeting opens full screen.
+  useEffect(() => setMeetingFolded(false), [meetingKey]);
+  const meetingFull = callState.call !== null && !meetingFolded;
 
   const [prompt, setPrompt] = useState<({ scene: number } & ScenePrompt) | null>(null);
   const [panel, setPanel] = useState<{ kind: "elevator" } | { kind: "info"; id: string } | { kind: "profile" } | null>(null);
@@ -56,7 +63,8 @@ export function Factory({ profile, onProfile }: { profile: Profile; onProfile: (
   useEffect(() => setPanel(null), [snap.epoch]);
 
   const act = useCallback(() => {
-    if (modalOpen) return;
+    // The full-screen meeting has its own Leave button; a stray E or Space must not stand you up.
+    if (modalOpen || meetingFull) return;
     if (seat) { call.leave(); return; }
     if (!livePrompt) return;
     if (livePrompt.kind === "elevator") setPanel({ kind: "elevator" });
@@ -67,7 +75,7 @@ export function Factory({ profile, onProfile }: { profile: Profile; onProfile: (
       setPanel(null);
     }
     else setPanel((p) => (p?.kind === "info" && p.id === livePrompt.id ? null : { kind: "info", id: livePrompt.id }));
-  }, [livePrompt, modalOpen, seat, call, client, snap.players]);
+  }, [livePrompt, modalOpen, meetingFull, seat, call, client, snap.players]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -124,8 +132,10 @@ export function Factory({ profile, onProfile }: { profile: Profile; onProfile: (
         activeStation={livePrompt?.kind === "station" ? livePrompt.id : null}
         speaking={callState.call ? callState.speaking : null}
         meetingStage={callState.call?.floor === 2 && callState.call.table === "owner" ? stageSource : null}
+        paused={meetingFull}
       />
 
+      {!meetingFull && <>
       <header className="hud-top">
         <div className="hud-title panel">
           <Logo size={38} />
@@ -154,11 +164,13 @@ export function Factory({ profile, onProfile }: { profile: Profile; onProfile: (
             </>
           ) : (
             <>
-              <kbd>WASD</kbd> {t("hintWalk")} · <kbd>E</kbd> {t("hintInteract")} · <kbd>Enter</kbd> {t("hintChat")}
+              <kbd>WASD</kbd> {t("hintWalk")} · {REALISTIC && <><kbd>Shift</kbd> {t("hintRun")} · </>}<kbd>E</kbd> {t("hintInteract")} · <kbd>Enter</kbd> {t("hintChat")}
             </>
           )}
         </p>
       )}
+
+      </>}
 
       {panel?.kind === "info" && <InfoCard id={panel.id} onClose={() => setPanel(null)} />}
       {panel?.kind === "elevator" && <ElevatorPanel current={floor} counts={snap.counts} onPick={pickFloor} onClose={() => setPanel(null)} />}
@@ -185,10 +197,14 @@ export function Factory({ profile, onProfile }: { profile: Profile; onProfile: (
           presentation={snap.presentation}
           requests={snap.presentRequests}
           onStageSource={setStageSource}
+          folded={meetingFolded}
+          onFold={setMeetingFolded}
+          chat={snap.callChat}
+          chatNotice={snap.notice ? tr(snap.notice.text) : null}
         />
       )}
 
-      <ChatPanel
+      {!meetingFull && <ChatPanel
         lines={snap.chat}
         selfId={snap.selfId}
         historyMark={snap.historyMark}
@@ -196,9 +212,9 @@ export function Factory({ profile, onProfile }: { profile: Profile; onProfile: (
         open={chatOpen}
         onToggle={() => setChatOpen((o) => !o)}
         onSend={client.sendChat.bind(client)}
-      />
+      />}
 
-      {touch && (
+      {touch && !meetingFull && (
         <>
           <Joystick />
           <ActionButton icon={actionIcon} label={actionLabel} onPress={act} />

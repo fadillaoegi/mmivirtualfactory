@@ -111,6 +111,31 @@ describe("seated table meetings", () => {
     expect(a.s.messages.some((m) => m.t === "signal" && (m.from === c.id || m.from === standing.id))).toBe(false);
   });
 
+  it("delivers meeting chat to the call's members only, checked like floor chat", async () => {
+    const a = await guest(), b = await guest(), c = await guest(), standing = await guest();
+    await sit(a);
+    await sit(b, 3);
+    await sit(c, 1, true);
+    const cMark = c.s.messages.length, standingMark = standing.s.messages.length;
+    a.s.send({ t: "call_chat", text: "  Halo tim!  " });
+    const got = await b.s.next("call_chat");
+    expect(got.msg).toMatchObject({ from: a.id, text: "Halo tim!" });
+    expect((await a.s.next("call_chat")).msg.id).toBe(got.msg.id);
+    // Not seated: refused with a notice, nothing delivered.
+    standing.s.send({ t: "call_chat", text: "boleh ikut?" });
+    await standing.s.next("error", (m) => m.code === "call_chat");
+    // Same text rules as the floor chat.
+    a.s.send({ t: "call_chat", text: "   " });
+    await a.s.next("error", (m) => m.code === "chat_invalid");
+    await sleep(60);
+    expect(c.s.messages.slice(cMark).some((m) => m.t === "call_chat" || m.t === "chat")).toBe(false);
+    expect(standing.s.messages.slice(standingMark).some((m) => m.t === "call_chat" || m.t === "chat")).toBe(false);
+    expect(b.s.messages.some((m) => m.t === "call_chat" && m.msg.from === standing.id)).toBe(false);
+    // Shares the per-guest rate limit.
+    for (let i = 0; i < 10; i++) b.s.send({ t: "call_chat", text: `spam ${i}` });
+    await b.s.next("error", (m) => m.code === "chat_rate_limited");
+  });
+
   it("locks seated movement, stands on clear floor and clears media before rejoining", async () => {
     const a = await guest();
     const found = await sit(a);
