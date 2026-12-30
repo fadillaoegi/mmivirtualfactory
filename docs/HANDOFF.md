@@ -4,7 +4,161 @@
 > Baca juga: `README.md` (cara run & arsitektur) dan memory Claude di
 > `~/.claude/projects/-Users-boo-Github-project-web-mmivirtualfactory/memory/`.
 
-## Status terakhir — 2026-12-29, night (Claude, realistic look on ALL floors)
+## Status terakhir — 2026-12-30, evening (Claude, smooth floor changes + logo loading animation)
+
+User: "kenapa ya kok agak leg ketika pindah lantai ... benerin", then "ketika ada loading dalam setiap apa pun tampilkan animasi loading-nya memakai logo".
+Done, uncommitted (commits are the user's job).
+
+- Cause (measured): about 75% of the freeze was shader building, one after the other on the main thread, repeated by the reflections 1.2 s and 3.5 s
+  after arrival and again on every later visit. The console lines the user pasted (THREE.Clock, TensorFlow) are harmless.
+- Now `WorldScene` closes a loading cover, swaps the floor behind it, and `three/ready.ts` `prepare` waits for downloads, builds all shaders in
+  parallel, uploads images and draws the reflections before the cover opens. Shaders are kept for the next visit. See RENDERING.md, "Changing floors".
+- `ui/Loader.tsx`: `Loader`, `MiniLoader`, `LoadingCover` (the logo fills up inside a turning ring). Used for: page start (`index.html`), connecting,
+  entering, changing floors, reconnecting, the character at check-in, saving, camera start of the face scan, PIN, deleting data, slides, PDF upload,
+  devices and cameras in a meeting. **New waits should use these.**
+- Also fixed: after a full-screen meeting the 3D clock restarts at 0, and the guest's own movements would not have been sent until it caught up
+  (reproduced with two guests: 0 moves sent after the meeting without the fix, sending starts at once with it).
+- Measured (Mac, production build, first visit): floor 2 froze 2.6 s in total before; now 1.2 s behind the cover and no stall after it opens. Roof 1.0 s,
+  floor 3 0.7 s, lobby 1.1 s; going back to floor 2 0.5-0.7 s. Phone size with 4x slower CPU: 2.8 s, later 1.1 s, no stalls after opening. Dev server
+  and `?classic` fine too. Seven rides in a row: the number of living shaders stays the same.
+- Then the user asked "cek semua ya". Fixed on the way: the slide loader sat in a small white box (the empty canvas is now hidden until the first slide is
+  drawn); the small loader in buttons was hard to see (full logo, ring in the text colour).
+- Checks: typecheck; 31 + 42 + 19 = 92 tests pass; web build. In Chrome against a temporary production server and the test database: saving, staff PIN, deleting
+  data, face scan (desktop and phone size, this project's own 3D character), a two-person meeting (camera, PDF upload, slides, leaving), guided tour up to
+  floor 2, English at phone size, lost graphics context, the warehouse door and the owner's door with PIN (no stalls), `/bake.html` starts (saving blocked,
+  not run to the end). Speed limited to 10 / 3 Mbit/s: check-in after 3.5 / 7.2 s, lobby after 7.0 / 11.0 s, floor 2 after 6.8 / 9.8 s.
+- NOT tested: real phones, a real human face, Safari, Firefox, the tour beyond its first stop on floor 2, screen sharing.
+- App state: the user's own `pnpm run dev` was RUNNING during this work and was left alone; it picks the changes up by itself (reload the page).
+
+## Earlier — 2026-12-30, last (Claude, one start command)
+
+User asked to start everything with `pnpm run dev`. The root `dev` script now runs `db:up` first (Docker Desktop must be running); README updated.
+Ctrl+C stops server and web; the database keeps running until `pnpm db:down`. Checked: one `pnpm run dev` from a stopped state served page and
+API; stopped again afterwards. App state: STOPPED. Uncommitted.
+
+## Earlier — 2026-12-30, later (Claude, live face scan animation)
+
+User: "buat animasi scan wajah yang realtime dan interaktif yaa seperti scan face recognition-nya di iphone terbaru".
+Done, uncommitted (commits are the user's job).
+
+- The scan now works like Face ID enrolment: a frame with four corners looks for the face and locks on, turns into a circle with 72 lines,
+  the lines light up green where the head points, a 3D mesh sits on the live face, then a check mark. The front / left / right steps are gone;
+  the guest moves the head in a circle. Someone who stops gets an arrow and a text ("Tengok pelan ke kiri Anda") after 2.2 s, and may
+  end early after 12 s ("Cukup sampai di sini"). Animated explanation in the consent window. `prefers-reduced-motion` is respected.
+- Files: `apps/web/src/face/{reader,worker,reading,bake,ring,scan,stage,detector}.ts`, `ui/FaceScan.tsx`, `styles.css` (face scan), `i18n.tsx`,
+  `vite.config.ts` (worker plugins, module build for the dev worker), `apps/server/src/app.ts` (CSP on scripts). See RENDERING.md, "Scanned faces".
+- The detector starts loading when the consent window opens; the camera only after "Setuju & mulai". Closing stops camera and worker.
+- Checks: typecheck; tests 31 + 42 + 19 = 92 pass (1 new server, 7 new client); builds. Chrome with a fake camera of this project's own 3D
+  characters: production build at 900 px and 360 px, a guest who does not move, no-worker fallback, refused camera, Escape during a
+  scan and scanning again, dev server. Median 60 fps during the scan; about 5 s for the circle. In 2 of 5 runs one single stall of about 0.5 s
+  just after the camera started, with other test browsers starting at the same time in one of them; cause not looked into.
+- NOT tested: **a real human face**, real webcams, phones (speed there is unknown), Safari, Firefox. The nod needed is `FULL.pitch` (9 degrees)
+  in `ring.ts`; lower it if real people find up and down hard.
+- App state: STOPPED. **Rebuild and restart the server** (the CSP change is on the server side).
+
+## Earlier — 2026-12-30, late (Claude, face scan at check-in)
+
+User: "ketika membuat karakter harus scan muka playernya langsung ... agar semua avatar user berbeda ya face nya ... agar mirip juga".
+Done, uncommitted (commits are the user's job).
+
+- Check-in: "Scan wajah saya" -> consent -> front / left / right picture -> the guest's face, shape, skin tone and eye colour on the
+  character they pick. The enter button waits for the scan (`FACE_SCAN=required`, default; `optional` and `off` exist). If the camera is
+  missing or refused, the guest may enter without. The rule is enforced in the page, not by the server. `/?classic` has no scan.
+- How it works and how to maintain it: `docs/RENDERING.md`, "Scanned faces". New: `apps/web/src/face/`, `ui/FaceScan.tsx`,
+  `apps/web/public/face/`, `apps/web/face-points.html`, `packages/shared/src/face.ts`, `apps/server/src/http/face.ts`,
+  migration `002_faces`, dependency `@mediapipe/tasks-vision` 1.5.0 (Apache-2.0).
+- Privacy: photos stay on the device; live camera only, no upload. Stored faces are visible to checked-in guests, sent with `no-store`,
+  deleted by "Hapus wajah", "Hapus data saya", and with the guest after `GUEST_RETENTION_DAYS`. Notice and consent texts updated;
+  a face is sensitive personal data, so the company should have these texts checked by someone with legal knowledge.
+- Limits: hair is the character's, not the guest's; the mask character hides half the face; someone could hold a photo or screen in
+  front of the camera (there is no real liveness check, only the head turn).
+- First scan downloads about 7.4 MB (Brotli files made by the build). 30 people with scanned faces in the lobby: 59 fps on this Mac.
+- Checks: typecheck; tests 31 + 41 + 12 = 84 pass (6 new server, 5 new client); builds. Chrome production build with a fake camera showing
+  this project's own 3D characters turning their heads: three "guests" on all 12 characters, two guests seeing each other, refused
+  camera, removing the face, 360 px phone layout; no requests to other sites.
+- NOT tested: **a real human face**, real webcams, phones, Safari, Firefox, glasses, poor light.
+- App state: STOPPED. **Rebuild and restart the server**; the migration runs at start. Cameras need HTTPS or `localhost`, so a phone on
+  the local network over plain http cannot scan.
+- Next: the user tries it with their own face; tune `makeFace` (brightness) and `hideHair` in `face/` if needed. The offer from before is still
+  open: loading screen, lighter phone downloads, deployment files.
+
+## Earlier — 2026-12-30, night (Claude, privacy, 3D failure message, realistic default, link preview, crowd simulation)
+
+User approved gap items 4, 5, 8, 11 and a many-visitor simulation: "ya lanjut tanpa commit ya soalnya itu tugas saya".
+**Commits are the user's job: never commit or offer to.** All done, uncommitted in the working tree.
+
+- Look: realistic is the default (`three/realistic.ts`), `/?classic` opens the old one. `/bake.html` follows the same switch
+  (`&classic`); the bake page was not re-run, nothing needed a new bake.
+- Privacy: note + details dialog at check-in (`ui/Privacy.tsx`), "Hapus data saya" in the profile panel (`DELETE /api/me`: profile,
+  floor chat lines, cookie, all tabs close with code 4004). Guests not seen for `GUEST_RETENTION_DAYS` (default 90) are deleted at
+  server start and every 24 h. A guest removed by staff cannot delete their record until the removal ends. The text describes
+  what the code does; nobody with legal knowledge has reviewed it.
+- 3D failure (`ui/Trouble.tsx`): no WebGL 2, failed download/crash, lost graphics context. A context that comes back rebuilds the
+  Canvas; one lost during a full-screen meeting leaves the meeting running and is rebuilt when the meeting is folded.
+- Link preview: tags in `apps/web/index.html`, image `public/share.jpg`; `http/static.ts` makes the addresses absolute from the first
+  `https://` origin in `ALLOWED_ORIGINS`. Banner photos retaken in the realistic look (`docs/branding/`, old ones in Git history).
+- Check-in: the button row now stays visible on short screens. Check-ins per address raised from 30 to 60 a minute (groups on one Wi-Fi).
+- Simulator `apps/server/tools/bots.ts` (see README). Results on this Mac, which was busy with other work:
+  server with 150 guests over 4 floors: 7% of one core, steps reach others in 41 ms median / 84 ms for 95%, 126 kbit/s per guest, no drops.
+  Browser, 50 people in the lobby, fixed best quality: CPU per frame 24-34 ms before, 12-14 ms after (`three/crowd.ts`,
+  `detachBones` in `Human.tsx`), 30-43 -> 49-52 fps. Phone emulation with 4x slower CPU and 20 people: 58 fps (GPU is still the Mac's).
+- First visit downloads about 4 MB at check-in and 2.3 MB in an empty lobby, up to 12 MB when all characters are present.
+- Checks: typecheck; tests 31 + 35 + 7 = 73 pass (3 new in `apps/server/test/privacy.test.ts`, incl. link preview); builds. Chrome: all of the above.
+- NOT tested: real phones, Safari, Firefox, a real WhatsApp preview (needs the public domain), more than 150 guests, many meetings at once.
+- App state: STOPPED. **Rebuild and restart the server** to use this.
+- Next: deployment files + TURN once the user has a server and domain. Waiting for the user: photos (factory, uniforms, roof view), rooms
+  101-106, invented lobby items to drop, real tour order, confirm the PINs and WhatsApp link.
+
+## Earlier — 2026-12-30, evening (Claude, visit with or without a guide)
+
+User lifted the hold on item 10: "buat ada 2 pilihan ya bisa memakai pemandu dan bisa tidak". Done.
+
+- On entering (once per browser session) and with the 🧭 button: **Dengan pemandu** / **Jelajah sendiri** (`ui/Tour.tsx`).
+- Guided: the floor's own guide leads, the guest follows automatically (15 stops, lift included; `packages/shared/src/tour.ts`).
+  Each stop shows its info card until "Lanjut" (button, E or the touch button). Moving by hand or sitting pauses it; "Lanjutkan"
+  resumes; "Akhiri tur" ends it and the guide walks back. Started from another floor, it begins at that floor's first stop.
+  The last card offers WhatsApp. About 265 m of walking; "6 menit" is an estimate including reading.
+- Routes: A* over the floor's collision map (`packages/shared/src/path.ts`), so moved furniture needs no route edits.
+  `three/walker.ts` follows a route; `WorldScene.tsx` drives the guest (`LocalPlayer`) and the guide (`Guide`).
+- Runs only in the guest's browser: others see the guest walking, and still see the guide at their post.
+- If the server moves the guest back after a stop was reached (seen once on an overloaded machine), the walk starts again.
+- Checks: typecheck; tests 31 + 32 + 7 = 70 pass (5 new: every leg walkable on every floor); build. Chrome: whole tour in the standard look; realistic look floors
+  1-3 in one run and floor 4 in another; pause/resume; start on floors 3 and 4; phone emulation; simulated correction.
+- NOT tested: real phones, Safari, Firefox. App state: STOPPED. Not committed.
+
+## Earlier — 2026-12-30, later (Claude, owner-room lock, staff mode, WhatsApp buttons)
+
+User approved items 4, 5, 9 of the gap review ("ya lanjut") and held item 10 (guided tour), built later: see above.
+
+- Settings (`.env.example`; `apps/server/src/config.ts`): `OWNER_ROOM_PIN` (min 6), `STAFF_PIN` (min 8, must differ),
+  `CONTACT_WHATSAPP` (international number or https link). All optional: no PIN = locked / staff mode off, no contact =
+  no buttons. Local `.env` (git-ignored) got random PINs and the company website's own WhatsApp link
+  (`crm.mashmoshem.co.id/website/`); the user has NOT confirmed that link for this app yet.
+- Owner's room: `layoutFor(floor, ownerAccess)` adds a solid door, `inOwnerRoom` stops one long jump past it, and the
+  hub refuses the owner's chairs on its own. Prompt zone kind `door` opens the PIN dialog. The door only slides open for
+  guests with access; another guest's screen shows someone with access walking through a closed door.
+- Staff mode: 👥 button → "Masuk sebagai pengelola" → PIN. Lists everyone on all floors; mute (24 h, floor + meeting chat,
+  their floor messages are deleted) and remove (24 h; new check-ins from that address wait 1 h, loopback never blocked).
+  A mute does not silence a microphone in a table meeting; remove does end the call. `apps/server/src/moderation.ts`
+  keeps everything in memory: a server restart clears access, mutes and removals. PIN access lasts 12 h.
+- PIN tries (`POST /api/unlock`): 5 a minute, 30 an hour per address. Behind a proxy set `TRUST_PROXY`.
+- WhatsApp: button in the header and on every info card (`ui/Contact.tsx`). Number links get a first message; the CRM
+  link does not. The link itself was not opened in tests, to avoid creating a lead.
+- Phone header is now two short rows of icon buttons (the title used to run out of its box).
+- Checks: typecheck; tests 26 + 32 + 7 = 65 pass (11 new in `apps/server/test/moderation.test.ts`); build. Chrome: door,
+  wrong/right PIN and entering in both looks; three guests with mute, remove, reload; 360 and 390 px phone emulation.
+- NOT tested: real phones, Safari, Firefox. App state: STOPPED. **Restart/rebuild the server** to use this. Not committed.
+
+## Earlier — 2026-12-30 (Claude, gap review; no app code changed)
+
+User asked what is still missing. Read-only code review, nothing implemented; waiting for the user to choose.
+Gaps found: no deployment files (Dockerfile, HTTPS proxy, backup) or CI; the owner room is only hidden, any guest
+may sit there; no moderation (mute/remove a guest); no contact/WhatsApp button; no guided tour; no factory sounds;
+no message when WebGL fails or its context is lost; no visitor statistics screen; `?realistic` is still opt-in.
+Suggested order: real factory photos + default look, then deployment with TURN and real-device tests, owner-room
+access + moderation, contact button + guided tour. No tests were run. App state: STOPPED.
+
+## Earlier — 2026-12-29, night (Claude, realistic look on ALL floors)
 
 User: "oke kerjakan dulu point 2 ya" = finish the realistic version (more characters, workers with helmets,
 all floors, relaxed walking). **Open with `?realistic`**; without it the app keeps the old look.
@@ -36,7 +190,7 @@ Details and rebuild steps: `docs/RENDERING.md`, "Realistic look (preview)".
 - App state: STOPPED (servers, Postgres container and Docker Desktop were started for QA only).
 - Waiting for the user: contents of rooms 101-106; photos of factory and uniforms (no MMI logo on clothes yet);
   which invented lobby items to remove (monitors, phone, brochures, vase, pots, extinguisher, CCTV, rugs, ceiling
-  strips, chair shape, window view, TV content); whether to commit. Nothing is committed.
+  strips, chair shape, window view, TV content). The user committed this work themselves (`e69c392`, `main`).
 
 ## Earlier — 2026-12-29, later (Claude, realistic look PREVIEW of the lobby)
 

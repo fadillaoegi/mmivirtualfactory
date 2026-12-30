@@ -190,12 +190,16 @@ function textures(name: Zone, baked: Baked) {
     entry = { light: placeholder(r, g, b, THREE.SRGBColorSpace), ao: placeholder(255, 255, 255, THREE.NoColorSpace) };
     for (const [key, texture] of Object.entries(entry)) {
       const image = new Image();
+      const src = `/lightmaps/${name}-${key}.webp?v=${baked.signature}`;
+      THREE.DefaultLoadingManager.itemStart(src);
+      image.onerror = () => THREE.DefaultLoadingManager.itemEnd(src);
       image.onload = () => {
         texture.dispose();
         texture.image = image;
         texture.needsUpdate = true;
+        THREE.DefaultLoadingManager.itemEnd(src);
       };
-      image.src = `/lightmaps/${name}-${key}.webp?v=${baked.signature}`;
+      image.src = src;
     }
     loaded.set(name, entry);
   }
@@ -232,7 +236,7 @@ export function applyLightmap(root: THREE.Object3D): void {
   if (OFF || !baked) return;
   const unwrap = unwrapZone(root, name);
   if (unwrap.signature !== baked.signature) {
-    if (import.meta.env.DEV) console.info(`Lightmap "${name}" is out of date; using live lamps. Re-bake at /bake.html?zone=${name}${REALISTIC ? "&realistic" : ""}`);
+    if (import.meta.env.DEV) console.info(`Lightmap "${name}" is out of date; using live lamps. Re-bake at /bake.html?zone=${name}${REALISTIC ? "" : "&classic"}`);
     return;
   }
   writeAtlasUVs(unwrap);

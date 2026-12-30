@@ -8,7 +8,7 @@ let guestSeq = 0;
 beforeAll(async () => {
   // Seat/call tests use a faster monotonic clock; movement enforcement has its own real-time suite.
   server = await startServer({ hub: { now: () => performance.now() * 20 } });
-  await server.pool.query("TRUNCATE guests");
+  await server.pool.query("TRUNCATE guests CASCADE");
 });
 afterEach(async () => {
   for (const s of sockets.splice(0)) s.ws.close();

@@ -219,6 +219,8 @@ export const LAB = {
     wallSouth: { minX: -16, maxX: -1.4, minZ: -7.2, maxZ: -6.9 } satisfies Box,
     /** East wall; the door opening is the gap between this and the south wall (z -8.4..-7.2). */
     wallEast: { minX: -1.7, maxX: -1.4, minZ: -11, maxZ: -8.4 } satisfies Box,
+    /** The sliding door in the east opening: solid for guests without access to the room. */
+    door: { minX: -1.7, maxX: -1.4, minZ: -8.4, maxZ: -7.2 } satisfies Box,
     /** Owner meeting table centre (seats come from tables.ts). */
     table: { x: -8.7, z: -9.05 },
   },
@@ -276,6 +278,14 @@ export interface Layout {
   bounds: Bounds;
   obstacles: readonly Obstacle[];
   spawn: (rng?: () => number) => Vec2;
+}
+
+/** Table inside the owner's room; only guests with access may sit there. */
+export const OWNER_TABLE_ID = "owner";
+
+/** True anywhere inside the owner's room, behind its walls and door. */
+export function inOwnerRoom(floor: FloorNumber, p: Vec2): boolean {
+  return floor === 2 && p.x < LAB.mezz.door.minX && p.z < LAB.mezz.wallSouth.minZ;
 }
 
 const npc = (floor: FloorNumber) => circle("npc", NPC_SPOTS[floor].x, NPC_SPOTS[floor].z, NPC_RADIUS);
@@ -351,3 +361,10 @@ export const FLOOR_LAYOUTS: Record<FloorNumber, Layout> = {
     ],
   },
 };
+
+const LOCKED_LAB: Layout = { ...FLOOR_LAYOUTS[2], obstacles: [...FLOOR_LAYOUTS[2].obstacles, box("owner-door", LAB.mezz.door)] };
+
+/** The floor as one guest may walk it: the owner's room is closed without access. */
+export function layoutFor(floor: FloorNumber, ownerAccess: boolean): Layout {
+  return floor === 2 && !ownerAccess ? LOCKED_LAB : FLOOR_LAYOUTS[floor];
+}

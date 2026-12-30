@@ -1,5 +1,6 @@
 // Renders banner.html to PNG at the cover and social sizes.
 // Usage: node docs/branding/source/render-banner.mjs [path-to-@playwright/test package.json]
+// BROWSER_CHANNEL=chrome uses the installed Chrome instead of the downloaded browser.
 // Playwright is not a dependency of this repo; pass any local install (e.g. another project's).
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -14,7 +15,7 @@ const SIZES = [
   { file: "cover-banner-social.png", width: 1200, height: 630 },
 ];
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL });
 for (const size of SIZES) {
   const page = await browser.newPage({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: 1 });
   await page.goto(pathToFileURL(join(here, "banner.html")).href);

@@ -10,12 +10,16 @@ import { WorldScene, type ScenePrompt } from "../three/WorldScene";
 import { Creator } from "./Creator";
 import { REALISTIC } from "../three/realistic";
 import { ActionButton, Joystick } from "./Joystick";
+import { WhatsappLink } from "./Contact";
+import { Loader, MiniLoader } from "./Loader";
 import { Logo } from "./Logo";
+import { TourCard, VisitChoice, useTour, visitChosen } from "./Tour";
+import { OwnerDoorPanel, Removed, VisitorsPanel } from "./Visitors";
 import { ChatPanel, ElevatorPanel, InfoCard } from "./Panels";
 
 const isTouch = () => typeof window !== "undefined" && (window.matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 0);
 
-export function Factory({ profile, onProfile }: { profile: Profile; onProfile: (p: Profile) => void }) {
+export function Factory({ profile, onProfile, onForgotten }: { profile: Profile; onProfile: (p: Profile) => void; onForgotten: () => void }) {
   const { t, tr } = useI18n();
   const client = useMemo(() => new PresenceClient(), []);
   const call = useMemo(() => new CallClient(client), [client]);
@@ -40,7 +44,9 @@ export function Factory({ profile, onProfile }: { profile: Profile; onProfile: (
   const meetingFull = callState.call !== null && !meetingFolded;
 
   const [prompt, setPrompt] = useState<({ scene: number } & ScenePrompt) | null>(null);
-  const [panel, setPanel] = useState<{ kind: "elevator" } | { kind: "info"; id: string } | { kind: "profile" } | null>(null);
+  const [panel, setPanel] = useState<{ kind: "elevator" } | { kind: "info"; id: string } | { kind: "profile" } | { kind: "door" } | { kind: "visitors" } | { kind: "visit" } | null>(null);
+  const tour = useTour(client, snap.floor, snap.epoch, seat !== null);
+  const touring = tour.phase !== "off" && tour.phase !== "end";
   const [chatOpen, setChatOpen] = useState(() => !isTouch());
   const [touch, setTouch] = useState(isTouch);
   // Re-evaluate when a pointer is attached/detached (hybrid laptops, external mice on tablets).
@@ -52,22 +58,28 @@ export function Factory({ profile, onProfile }: { profile: Profile; onProfile: (
   }, []);
 
   const livePrompt = prompt && prompt.scene === snap.epoch ? prompt : null;
-  const modalOpen = panel?.kind === "elevator" || panel?.kind === "profile";
+  const modalOpen = panel !== null && panel.kind !== "info";
   useKeyboardControls(!modalOpen && !seat);
 
   // Leaving an info point closes its card.
   useEffect(() => {
     if (panel?.kind === "info" && !(livePrompt?.kind === "station" && livePrompt.id === panel.id)) setPanel(null);
   }, [livePrompt, panel]);
-  // A new floor closes everything.
-  useEffect(() => setPanel(null), [snap.epoch]);
+  // A new floor closes everything; the first one asks how to visit.
+  useEffect(() => setPanel(snap.epoch === 1 && !visitChosen() ? { kind: "visit" } : null), [snap.epoch]);
+
+  /** At a tour stop the action key continues, unless the guest wandered off to something else. */
+  const tourNext = tour.phase === "stop" && (!livePrompt || (livePrompt.kind === "station" && livePrompt.id === tour.stop?.id));
 
   const act = useCallback(() => {
     // The full-screen meeting has its own Leave button; a stray E or Space must not stand you up.
     if (modalOpen || meetingFull) return;
     if (seat) { call.leave(); return; }
+    // Following the guide: the guest passes chairs and doors without stopping.
+    if (tour.phase === "walking") return;
+    if (tourNext) { tour.next(); return; }
     if (!livePrompt) return;
-    if (livePrompt.kind === "elevator") setPanel({ kind: "elevator" });
+    if (livePrompt.kind === "elevator" || livePrompt.kind === "door") setPanel({ kind: livePrompt.kind });
     else if (livePrompt.kind === "seat") {
       if (snap.players.some((p) => p.seat?.table === livePrompt.table && p.seat.seat === livePrompt.seat)) return;
       call.prime();
@@ -75,7 +87,7 @@ export function Factory({ profile, onProfile }: { profile: Profile; onProfile: (
       setPanel(null);
     }
     else setPanel((p) => (p?.kind === "info" && p.id === livePrompt.id ? null : { kind: "info", id: livePrompt.id }));
-  }, [livePrompt, modalOpen, meetingFull, seat, call, client, snap.players]);
+  }, [livePrompt, modalOpen, meetingFull, seat, call, client, snap.players, tour.phase, tour.next, tourNext]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -91,6 +103,7 @@ export function Factory({ profile, onProfile }: { profile: Profile; onProfile: (
   }, [act]);
   useGamepad({ onAction: act, onBack: () => panel ? setPanel(null) : seat ? call.leave() : undefined, canMove: !modalOpen && !seat }, true);
 
+  const closePanel = useCallback(() => setPanel(null), []);
   const pickFloor = useCallback(
     (f: FloorNumber) => {
       client.sendFloor(f);
@@ -101,14 +114,19 @@ export function Factory({ profile, onProfile }: { profile: Profile; onProfile: (
 
   const promptStation = livePrompt?.kind === "station" ? findStation(livePrompt.id) : null;
   const occupied = livePrompt?.kind === "seat" && snap.players.some((p) => p.seat?.table === livePrompt.table && p.seat.seat === livePrompt.seat);
-  const actionLabel = seat ? t("leaveMeeting") : livePrompt ? (livePrompt.kind === "elevator" ? t("rideLift") : livePrompt.kind === "seat" ? t(occupied ? "seatOccupied" : "sitMeeting") : promptStation ? tr(promptStation.title) : t("info")) : null;
-  const actionIcon = seat || livePrompt?.kind === "seat" ? "🪑" : livePrompt?.kind === "elevator" ? "🛗" : (promptStation?.icon ?? "ℹ️");
+  const actionLabel = seat ? t("leaveMeeting") : tour.phase === "walking" ? null : tourNext ? t("tourNext") : livePrompt ? (livePrompt.kind === "elevator" ? t("rideLift") : livePrompt.kind === "door" ? t("enterPin") : livePrompt.kind === "seat" ? t(occupied ? "seatOccupied" : "sitMeeting") : promptStation ? tr(promptStation.title) : t("info")) : null;
+  const actionIcon = tourNext && !seat ? "🧭" : seat || livePrompt?.kind === "seat" ? "🪑" : livePrompt?.kind === "elevator" ? "🛗" : livePrompt?.kind === "door" ? "🔒" : (promptStation?.icon ?? "ℹ️");
 
+  const forgotten = snap.status === "forgotten";
+  useEffect(() => {
+    if (forgotten) onForgotten();
+  }, [forgotten, onForgotten]);
+
+  if (snap.status === "removed") return <Removed />;
   if (snap.floor === null) {
     return (
-      <div className="splash" role="status">
-        <Logo size={64} />
-        <p>{snap.status === "reconnecting" ? t("reconnecting") : t("openingDoors")}</p>
+      <div className="splash">
+        <Loader label={snap.status === "reconnecting" ? t("reconnecting") : t("openingDoors")} />
       </div>
     );
   }
@@ -122,6 +140,7 @@ export function Factory({ profile, onProfile }: { profile: Profile; onProfile: (
         client={client}
         floor={floor}
         sceneKey={snap.epoch}
+        travelling={snap.travelling}
         selfId={snap.selfId}
         players={snap.players}
         peek={snap.peek}
@@ -133,6 +152,8 @@ export function Factory({ profile, onProfile }: { profile: Profile; onProfile: (
         speaking={callState.call ? callState.speaking : null}
         meetingStage={callState.call?.floor === 2 && callState.call.table === "owner" ? stageSource : null}
         paused={meetingFull}
+        ownerAccess={snap.access.owner}
+        tour={tour.leg}
       />
 
       {!meetingFull && <>
@@ -144,21 +165,38 @@ export function Factory({ profile, onProfile }: { profile: Profile; onProfile: (
               {info.label === "R" ? t("rooftop") : `${t("floorWord")} ${info.label}`} · {tr(info.name)}
             </strong>
             <small>
-              <span className={snap.status === "online" ? "dot dot--online" : "dot dot--off"} /> {snap.players.length} {t("visitorsHere")}
+              {snap.status === "online" ? (
+                <>
+                  <span className="dot dot--online" /> {snap.players.length} {t("visitorsHere")}
+                </>
+              ) : (
+                <>
+                  <MiniLoader /> {t("reconnecting")}
+                </>
+              )}
             </small>
           </div>
         </div>
         <div className="hud-actions">
           <LangSwitch className="lang-switch panel" />
-          <button type="button" className="btn btn--ghost panel" onClick={() => setPanel({ kind: "profile" })}>
-            👤 {profile.name}
+          <WhatsappLink label={t("whatsapp")} className="btn btn--ghost panel btn--whatsapp">
+            <span aria-hidden>📞</span> <span className="btn-text">{t("whatsapp")}</span>
+          </WhatsappLink>
+          <button type="button" className="btn btn--ghost panel" aria-label={t("visitHow")} title={t("visitHow")} onClick={() => setPanel({ kind: "visit" })}>
+            🧭
+          </button>
+          <button type="button" className="btn btn--ghost panel hud-visitors" aria-label={t("visitors")} title={t("visitors")} onClick={() => setPanel({ kind: "visitors" })}>
+            👥{snap.access.staff && " ★"}
+          </button>
+          <button type="button" className="btn btn--ghost panel" aria-label={`${t("editTitle")}: ${profile.name}`} onClick={() => setPanel({ kind: "profile" })}>
+            👤 <span className="btn-text">{profile.name}</span>
           </button>
         </div>
       </header>
 
-      {!touch && (
+      {!touch && tour.phase !== "walking" && (
         <p className="hud-hint">
-          {livePrompt || seat ? (
+          {actionLabel ? (
             <>
               {t("hintPress")} <kbd>E</kbd> · {actionIcon} {actionLabel}
             </>
@@ -174,11 +212,41 @@ export function Factory({ profile, onProfile }: { profile: Profile; onProfile: (
 
       {panel?.kind === "info" && <InfoCard id={panel.id} onClose={() => setPanel(null)} />}
       {panel?.kind === "elevator" && <ElevatorPanel current={floor} counts={snap.counts} onPick={pickFloor} onClose={() => setPanel(null)} />}
+      {!seat && panel?.kind !== "info" && <TourCard tour={tour} floor={floor} />}
+      {panel?.kind === "visit" && (
+        <VisitChoice
+          touring={touring}
+          onGuide={() => {
+            // A paused tour goes on; at a stop the card is still open behind this dialog.
+            if (!touring) tour.start();
+            else if (tour.phase === "paused") tour.resume();
+            closePanel();
+          }}
+          onAlone={() => {
+            tour.end();
+            closePanel();
+          }}
+          onClose={closePanel}
+        />
+      )}
+      {panel?.kind === "door" && <OwnerDoorPanel onClose={closePanel} />}
+      {panel?.kind === "visitors" && (
+        <VisitorsPanel
+          players={snap.players}
+          selfId={snap.selfId}
+          staff={snap.access.staff}
+          staffGuests={snap.staffGuests}
+          notice={snap.notice ? tr(snap.notice.text) : null}
+          client={client}
+          onClose={closePanel}
+        />
+      )}
       {panel?.kind === "profile" && (
         <Creator
           mode="edit"
           initial={profile}
           onCancel={() => setPanel(null)}
+          onDeleted={onForgotten}
           onSaved={(p) => {
             onProfile(p);
             setPanel(null);

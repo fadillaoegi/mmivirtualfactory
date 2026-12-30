@@ -25,6 +25,15 @@ Konten informasi (kategori produk, sertifikasi, alur maklon) diambil dari situs 
 - **Meeting di meja**: 11 meja dan 40 kursi di lobby, lab konsultasi, dan rooftop. Dekati kursi lalu tekan E atau tombol aksi untuk duduk dan bergabung dengan peserta semeja. Ada video grid, mute/unmute, kamera, berbagi layar (satu penyaji per meja), tombol suara, kecilkan panel, dan berdiri/keluar. Kamera/mikrofon mati saat masuk; perangkat dilepas ketika berdiri atau koneksi terputus.
 - **Presentasi di meja** (diadaptasi dari Ghostel): host meja (yang duduk paling awal) langsung bisa presentasi; peserta lain menekan *Minta presentasi* dan host memilih *Izinkan* / *Nanti dulu*. Pilih **bagikan layar** (browser desktop; suara tab ikut dibagikan bila "Bagikan audio tab" dicentang, dan tiap penonton punya tombol mute + slider volume sendiri) atau **slide PDF** (maks 10 MB, disimpan di memori server saja, hanya bisa diunduh peserta yang duduk di meja itu, dihapus saat presentasi selesai; presenter membalik halaman untuk semua). Presentasi tetap terlihat saat panel meeting dikecilkan, dan di **Ruang Meeting Owner** (lantai 2) juga tampil di layar TV dinding 3D. Berdiri mengakhiri presentasi sendiri.
 - **Indikator suara**: pil "🎙 n terhubung" di kepala panel meeting, ubin peserta dan **nametag 3D menyala** saat orang semeja berbicara.
+- **Dua cara berkunjung**: saat masuk (dan lewat tombol 🧭) tamu memilih **dengan pemandu** — karakter berjalan otomatis mengikuti pemandu ke 15 titik dari lobby sampai rooftop, bisa dijeda dengan berjalan sendiri — atau **jelajah sendiri**. Urutan titik ada di `packages/shared/src/tour.ts`.
+- **Ruang owner terkunci**: pintu geser Ruang Meeting Owner (lantai 2) hanya terbuka dengan PIN (`OWNER_ROOM_PIN`); server juga menolak jalan pintas dan kursinya.
+- **Mode pengelola**: tombol 👥 → *Masuk sebagai pengelola* (`STAFF_PIN`): melihat semua pengunjung di semua lantai, membisukan chat, atau mengeluarkan tamu.
+- **Tampilan realistis** adalah tampilan utama; tampilan lama yang ringan tetap ada di `/?classic`.
+- **Privasi**: pemberitahuan singkat saat check-in, tombol *Hapus data saya* (👤), dan penghapusan otomatis tamu yang tidak berkunjung selama 90 hari (`GUEST_RETENTION_DAYS`).
+- **Pesan saat 3D gagal**: perangkat tanpa WebGL 2, unduhan putus, atau memori grafis habis mendapat penjelasan dan tombol muat ulang, bukan layar kosong.
+- **Scan wajah saat check-in**: kamera mengikuti wajah secara langsung; tamu memutar kepala perlahan sampai semua garis di sekeliling lingkaran hijau, lalu wajah, bentuk muka, warna kulit, dan warna mata tamu dipasang ke karakter pilihannya. Foto diolah di perangkat tamu dan tidak dikirim; server hanya menyimpan gambar dan bentuk wajah untuk avatar (sekitar 40 KB). Atur dengan `FACE_SCAN` (`required` bawaan, `optional`, `off`). Perangkat yang kameranya tidak bisa dipakai tetap boleh masuk. **Kamera hanya bekerja lewat HTTPS atau `localhost`.**
+- **Pratinjau tautan** (WhatsApp dll.): `apps/web/public/share.jpg`. Alamatnya memakai origin `https://` pertama di `ALLOWED_ORIGINS`.
+- **Tombol WhatsApp**: di kanan atas dan di setiap kartu info, menuju `CONTACT_WHATSAPP` (nomor internasional atau tautan https). Kosong = tombol tidak muncul.
 - **Lift**: berdiri di depan pintu lift, tekan E, pilih lantai (tombol 1/2/3/R juga jalan).
 - **Titik info**: cincin berdenyut di lantai; dekati lalu tekan E untuk kartu informasi (resepsionis, tiap kategori produk, sertifikasi, stasiun produksi, tanaman rooftop…).
 - **NPC pemandu** di tiap lantai (Rina, Dr. Sari, Pak Budi, Dimas) yang menyapa dan memberi tips.
@@ -52,8 +61,7 @@ Butuh Node 24+, pnpm 11, dan Docker.
 ```sh
 cp .env.example .env
 pnpm install
-pnpm db:up        # PostgreSQL 18 di 127.0.0.1:5590
-pnpm dev          # server :2690 + web :5390
+pnpm run dev      # database :5590 + server :2690 + web :5390 (Docker Desktop harus menyala)
 ```
 
 Buka http://localhost:5390. Buka jendela private/profil browser lain untuk melihat tamu kedua.
@@ -62,7 +70,7 @@ Buka http://localhost:5390. Buka jendela private/profil browser lain untuk melih
 
 ```sh
 pnpm typecheck
-pnpm test         # 26 shared + 21 integration server + 7 lifecycle client (butuh pnpm db:up)
+pnpm test         # 31 shared + 42 integration server + 19 client (butuh pnpm db:up)
 pnpm test:web     # lifecycle media/signaling dengan perangkat tiruan, tanpa browser
 pnpm build
 pnpm start        # production build di :2690
@@ -84,3 +92,7 @@ Meeting suara/video berjalan langsung antar-browser melalui WebRTC, dengan WebSo
 `VOICE_ICE_SERVERS` menerima array JSON konfigurasi ICE. Default memakai STUN publik Google; gunakan `[]` untuk kandidat jaringan lokal saja. Untuk peserta di jaringan berbeda dengan NAT/firewall ketat, siapkan server TURN dan isi konfigurasi seperti contoh di `.env.example`. Jangan simpan kredensial TURN di source frontend; endpoint `/api/voice` hanya memberikannya kepada tamu yang sudah check-in. Untuk relay TURN sendiri (coturn dengan `use-auth-secret`), isi `TURN_URLS` + `TURN_SECRET` (opsional `TURN_TTL_SECONDS`): server membuat kredensial berumur pendek per tamu (skema TURN REST API, sama seperti Ghostel). Restart backend setelah mengubah environment.
 
 Tes lifecycle client memakai Node test runner dan loader `tsx` yang sudah tersedia di paket server, sehingga tidak perlu dependensi testing tambahan. Tes tersebut memeriksa izin perangkat yang terlambat, penghentian stream, cleanup koneksi dan antrean ICE dengan perangkat tiruan. Pengujian kamera/audio sungguhan antar-browser tetap diperlukan untuk memverifikasi kondisi perangkat dan jaringan deployment.
+
+## Simulasi banyak tamu
+
+`cd apps/server && node --import tsx tools/bots.ts --guests 50 --seconds 30 --spread` mengirim tamu buatan yang check-in, naik lift, dan berjalan. Hanya untuk server uji milik sendiri: tamu "Bot …" tersimpan di database. Untuk lebih dari 60 bot per menit, jalankan server dengan `TRUST_PROXY=1`.

@@ -1,6 +1,7 @@
 import { SLIDES_MAX_BYTES, type FloorNumber, type L, type PresentMode, type PresentRequest, type PresentationView } from "@mmivf/shared";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "../i18n";
+import { Loader, MiniLoader } from "./Loader";
 import type { CallClient, CallSnapshot } from "../net/call";
 import type { PresenceClient } from "../net/presence";
 
@@ -73,6 +74,7 @@ function PdfStage({ at, view, isPresenter, presence, onCanvas }: { at: TableRef;
     let cancelled = false;
     let loaded: PdfHandle | null = null;
     setError(false);
+    setRendered(0);
     (async () => {
       const res = await fetch(`${slidesUrl(at)}/${encodeURIComponent(view.file as string)}`, { credentials: "same-origin", cache: "no-store" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -127,7 +129,10 @@ function PdfStage({ at, view, isPresenter, presence, onCanvas }: { at: TableRef;
       ) : error ? (
         <p>{t("slidesError")}</p>
       ) : (
-        <canvas ref={canvas} className="slide-canvas" aria-label={`${t("slide")} ${view.page} / ${pages}`} />
+        <>
+        {rendered === 0 && <Loader label={t("loadingSlides")} size={64} />}
+        <canvas ref={canvas} className="slide-canvas" style={rendered === 0 ? { visibility: "hidden" } : undefined} aria-label={`${t("slide")} ${view.page} / ${pages}`} />
+        </>
       )}
       {view.file && (
         <div className="stage-pager">
@@ -240,7 +245,7 @@ export function Stage({ at, view, selfId, state, presence, onSource }: { at: Tab
 export function PresentControls({ at, view, selfId, host, call, state, presence, toolbar = false }: { at: TableRef; view: PresentationView | null; selfId: string | null; host: boolean; call: CallClient; state: CallSnapshot; presence: PresenceClient; /** Zoom-style toolbar: icon above label. */ toolbar?: boolean }) {
   const { t, tr } = useI18n();
   const cls = (base: string) => (toolbar ? `${base} call-btn` : base);
-  const face = (icon: string, label: string) =>
+  const face = (icon: string, label: ReactNode) =>
     toolbar ? (
       <>
         <span className="call-icon" aria-hidden="true">{icon}</span>
@@ -323,7 +328,7 @@ export function PresentControls({ at, view, selfId, host, call, state, presence,
             }}
           />
           <button type="button" className={cls("btn btn--primary")} disabled={uploading} onClick={() => file.current?.click()}>
-            {face("📄", uploading ? t("uploading") : view.file ? t("anotherPdf") : t("choosePdf"))}
+            {face("📄", uploading ? <><MiniLoader />{t("uploading")}</> : view.file ? t("anotherPdf") : t("choosePdf"))}
           </button>
         </>
       )}

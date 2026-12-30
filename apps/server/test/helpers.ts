@@ -23,6 +23,11 @@ export async function startServer(overrides: AppOverrides = {}, configPatch: Par
     webDist: null,
     voiceIceServers: [],
     turn: null,
+    ownerRoomPin: null,
+    staffPin: null,
+    whatsapp: null,
+    guestRetentionDays: 90,
+    faceScan: "required",
     ...configPatch,
   };
   const built = await buildApp(config, { logger: false, profileWritesPerMinute: 10_000, ...overrides });

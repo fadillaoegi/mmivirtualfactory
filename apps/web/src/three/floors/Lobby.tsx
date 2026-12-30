@@ -13,6 +13,7 @@ import { RectAreaLightUniformsLib } from "three/addons/lights/RectAreaLightUnifo
 import { Sign } from "../Building";
 import { LobbyAnnex } from "./LobbyAnnex";
 import { REALISTIC } from "../realistic";
+import { usePrepared } from "../ready";
 import { SelfEnvironment } from "../SelfEnvironment";
 import { photoTexture, Surface, type SurfaceKind } from "../surfaces";
 import { LobbyDetails, RealChair, RealTable, Soft } from "./LobbyDetails";
@@ -101,9 +102,6 @@ function makeMarble(): THREE.CanvasTexture {
 function MarbleFloor({ selfPos }: { selfPos: RefObject<{ x: number; z: number }> }) {
   const marble = useMemo(() => (REALISTIC ? photoTexture("marble-black", true, [5, 3.46]) : makeMarble()), []);
   const width = useThree((s) => s.size.width);
-  const gl = useThree((s) => s.gl);
-  const scene = useThree((s) => s.scene);
-  const camera = useThree((s) => s.camera);
   const { tier } = useQuality();
   // Deep in the service annex the camera is past the lobby's north wall as well.
   const [away, setAway] = useState(false);
@@ -116,22 +114,15 @@ function MarbleFloor({ selfPos }: { selfPos: RefObject<{ x: number; z: number }>
   const reflecting = tier === "high" && !away;
   const plain = useRef<THREE.Mesh>(null);
   useEffect(() => () => void (REALISTIC || marble.dispose()), [marble]);
-  // The plain variant stays mounted and its shader is compiled up front, so a quality change does
+  // The plain variant stays mounted and its shader is prepared up front, so a quality change does
   // not stall a frame on shader compilation.
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const b = plain.current;
-      if (!b) return;
-      const was = b.visible;
-      b.visible = true;
-      try {
-        gl.compile(scene, camera);
-      } finally {
-        b.visible = was;
-      }
-    }, 1500);
-    return () => window.clearTimeout(timer);
-  }, [gl, scene, camera]);
+  usePrepared(() => {
+    const b = plain.current, was = b?.visible ?? false;
+    if (b) b.visible = true;
+    return () => {
+      if (b) b.visible = was;
+    };
+  });
   return (
     <group>
       {/* The live reflection re-renders the whole lobby; the light tier keeps the polished marble without it. */}

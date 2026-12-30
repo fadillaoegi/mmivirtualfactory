@@ -1,6 +1,7 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { brotliCompressSync, constants } from "node:zlib";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
@@ -26,6 +27,55 @@ function pdfStandardFonts(): Plugin {
     generateBundle() {
       for (const name of readdirSync(dir)) {
         this.emitFile({ type: "asset", fileName: `pdfjs/standard_fonts/${name}`, source: readFileSync(join(dir, name)) });
+      }
+    },
+  };
+}
+
+const visionDir = join(import.meta.dirname, "node_modules/@mediapipe/tasks-vision");
+
+/** The face library reports usage figures to Google; this takes that out. Page and worker are bundled apart, and both need it. */
+function faceLibraryQuiet(): Plugin {
+  return {
+    name: "face-library-quiet",
+    transform(code, id) {
+      // drei brings an older copy for a component this app does not use; it is dropped from the bundle.
+      if (!id.split("?")[0]!.startsWith(join(realpathSync(visionDir), "vision_bundle"))) return;
+      const send = "async send(t,e,r){";
+      if (code.split(send).length !== 2 || code.split("https://odml.pa.googleapis.com").length !== 2) this.error("@mediapipe/tasks-vision changed: check how it sends usage figures (vite.config.ts, faceLibraryQuiet)");
+      return { code: code.replace(send, `${send}return e?.("");`).replace("https://odml.pa.googleapis.com/v1/log", "about:blank"), map: null };
+    },
+  };
+}
+
+/**
+ * The face scan runs on the guest's device with MediaPipe (Apache-2.0), served from here under /face/.
+ * The library also reports usage figures to Google. No picture is in them, but nothing about a face
+ * scan should leave the site, so sending is cut out; the build stops if a new version hides it elsewhere.
+ */
+function faceLibrary(): Plugin {
+  const dir = visionDir;
+  const files: Record<string, string> = { "vision.js": "text/javascript", "vision.wasm": "application/wasm" };
+  // Workers of the dev server are modules and need the library's module build (face/detector.ts).
+  const devFiles: Record<string, string> = { ...files, "vision-module.js": "text/javascript", "vision-module.wasm": "application/wasm" };
+  const read = (name: string) => readFileSync(join(dir, "wasm", name.replace("vision-module", "vision_wasm_module_internal").replace(/^vision\./, "vision_wasm_internal.")));
+  return {
+    name: "face-library",
+    config: () => ({ optimizeDeps: { exclude: ["@mediapipe/tasks-vision"] } }),
+    configureServer(dev) {
+      dev.middlewares.use((req, res, next) => {
+        const name = req.url?.replace(/^\/face\//, "").split("?")[0] ?? "";
+        if (!req.url?.startsWith("/face/") || !devFiles[name]) return next();
+        res.setHeader("Content-Type", devFiles[name]);
+        res.end(read(name));
+      });
+    },
+    generateBundle() {
+      for (const name of Object.keys(files)) {
+        const source = read(name);
+        this.emitFile({ type: "asset", fileName: `face/${name}`, source });
+        // Served in place of the original (http/static.ts): 14 MB becomes about 3.
+        this.emitFile({ type: "asset", fileName: `face/${name}.br`, source: brotliCompressSync(source, { params: { [constants.BROTLI_PARAM_QUALITY]: 9, [constants.BROTLI_PARAM_SIZE_HINT]: source.length } }) });
       }
     },
   };
@@ -70,7 +120,8 @@ function lightmapSink(): Plugin {
 const server = "http://127.0.0.1:2690";
 
 export default defineConfig({
-  plugins: [react(), pdfStandardFonts(), lightmapSink()],
+  worker: { plugins: () => [faceLibraryQuiet()] },
+  plugins: [react(), faceLibraryQuiet(), faceLibrary(), pdfStandardFonts(), lightmapSink()],
   server: {
     host: "127.0.0.1",
     port: 5390,

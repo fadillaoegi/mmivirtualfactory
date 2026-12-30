@@ -114,6 +114,8 @@ export const lookSchema = z.strictObject({
   color: z.enum(COLOR_IDS),
   /** Set when a guest picked a finished person; otherwise the closest one is derived. */
   character: z.enum(CHARACTER_IDS).optional(),
+  /** The guest's own scanned face. Set by the server only; what a client sends here is ignored. */
+  face: z.uuid().optional(),
 });
 export type Look = z.infer<typeof lookSchema>;
 
@@ -171,6 +173,9 @@ export interface Profile {
 export type ProfileInputResult = { ok: true; value: Profile } | { ok: false; field: "name" | "look" | "body"; message: L };
 
 /** Validates an untrusted `{ name, look }` request body. */
+/** Default number of days without a visit after which a guest's profile is deleted. */
+export const GUEST_RETENTION_DAYS = 90;
+
 export function parseProfileInput(body: unknown): ProfileInputResult {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     return { ok: false, field: "body", message: l("Format data tidak valid.", "Invalid request body.") };
@@ -180,5 +185,7 @@ export function parseProfileInput(body: unknown): ProfileInputResult {
   if (!name.ok) return { ok: false, field: "name", message: name.message };
   const look = lookSchema.safeParse(record["look"]);
   if (!look.success) return { ok: false, field: "look", message: l("Pilihan tampilan tidak tersedia.", "That look is not available.") };
-  return { ok: true, value: { name: name.value, look: look.data } };
+  // Whose face it is, is never up to the client.
+  const { face: _, ...own } = look.data;
+  return { ok: true, value: { name: name.value, look: own } };
 }

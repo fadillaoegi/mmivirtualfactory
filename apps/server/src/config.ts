@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { iceServersSchema, type IceServer } from "@mmivf/shared";
+import { FACE_SCAN_MODES, GUEST_RETENTION_DAYS, iceServersSchema, type FaceScanMode, type IceServer } from "@mmivf/shared";
 import type { TurnConfig } from "./http/turn";
 
 export interface Config {
@@ -16,6 +16,46 @@ export interface Config {
   voiceIceServers: IceServer[];
   /** Own TURN relay (coturn with use-auth-secret): short-lived credentials per request. Null when not configured. */
   turn: TurnConfig | null;
+  /** Opens the owner's meeting room. Null: nobody but staff can enter. */
+  ownerRoomPin: string | null;
+  /** Unlocks staff mode (mute and remove guests, enter the owner's room). Null: staff mode is off. */
+  staffPin: string | null;
+  /** Guests who have not visited for this many days are deleted. */
+  guestRetentionDays: number;
+  faceScan: FaceScanMode;
+  /** Link behind the WhatsApp buttons; null hides them. */
+  whatsapp: string | null;
+}
+
+function parseRetention(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === "") return GUEST_RETENTION_DAYS;
+  const days = Number(raw);
+  if (!Number.isInteger(days) || days < 1 || days > 3650) throw new Error(`GUEST_RETENTION_DAYS must be 1 to 3650, got "${raw}".`);
+  return days;
+}
+
+function parseFaceScan(raw: string | undefined): FaceScanMode {
+  const mode = raw?.trim() || "required";
+  const known = FACE_SCAN_MODES.find((m) => m === mode);
+  if (!known) throw new Error(`FACE_SCAN must be one of ${FACE_SCAN_MODES.join(", ")}, got "${mode}".`);
+  return known;
+}
+
+function parsePin(env: NodeJS.ProcessEnv, key: string, min: number): string | null {
+  const pin = env[key]?.trim() ?? "";
+  if (pin === "") return null;
+  if (pin.length < min || pin.length > 64) throw new Error(`${key} must be ${min} to 64 characters.`);
+  return pin;
+}
+
+/** An international number (spaces, dashes and a leading + are allowed) or an https link, such as a CRM's. */
+function parseWhatsapp(raw: string | undefined): string | null {
+  const value = (raw ?? "").trim();
+  if (/^https:\/\//.test(value) && URL.canParse(value)) return new URL(value).href;
+  const digits = value.replace(/[\s+()-]/g, "");
+  if (digits === "") return null;
+  if (!/^[1-9]\d{7,14}$/.test(digits)) throw new Error(`CONTACT_WHATSAPP must be an international number such as 6281234567890 or an https:// link, got "${raw}".`);
+  return `https://wa.me/${digits}`;
 }
 
 /** TURN_URLS + TURN_SECRET (+ TURN_TTL_SECONDS): both or neither, turn:/turns: URLs only, a long secret in production. */
@@ -89,6 +129,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     .map((o) => o.trim())
     .filter(Boolean);
   if (production) checkProductionOrigins(origins);
+  const ownerRoomPin = parsePin(env, "OWNER_ROOM_PIN", 6);
+  const staffPin = parsePin(env, "STAFF_PIN", 8);
+  if (staffPin !== null && staffPin === ownerRoomPin) throw new Error("STAFF_PIN and OWNER_ROOM_PIN must be different.");
   const defaultDist = fileURLToPath(new URL("../../web/dist", import.meta.url));
   const webDist = env["WEB_DIST"] ?? defaultDist;
   return {
@@ -101,5 +144,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     webDist: existsSync(webDist) ? webDist : null,
     voiceIceServers: parseIceServers(env["VOICE_ICE_SERVERS"]),
     turn: parseTurn(env, production),
+    ownerRoomPin,
+    staffPin,
+    guestRetentionDays: parseRetention(env["GUEST_RETENTION_DAYS"]),
+    faceScan: parseFaceScan(env["FACE_SCAN"]),
+    whatsapp: parseWhatsapp(env["CONTACT_WHATSAPP"]),
   };
 }

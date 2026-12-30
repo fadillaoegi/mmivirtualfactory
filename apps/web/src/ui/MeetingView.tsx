@@ -4,6 +4,7 @@ import { useI18n } from "../i18n";
 import type { CallClient, CallSnapshot } from "../net/call";
 import type { ChatLine, PlayerView, PresenceClient } from "../net/presence";
 import { PresentControls, PresentRequests, Stage, type StageSource } from "./Presentation";
+import { MiniLoader } from "./Loader";
 
 function StreamVideo({ stream, label, mirror = false }: { stream: MediaStream; label: string; mirror?: boolean }) {
   const ref = useRef<HTMLVideoElement>(null);
@@ -44,7 +45,7 @@ function Tile({ member, self, host, state, player }: { member: CallMember; self:
   return (
     <li className={speaking ? "meeting-tile meeting-tile--speaking" : "meeting-tile"} data-member={member.id} data-testid="meeting-tile" data-cam={stream ? "on" : "off"}>
       {stream ? <StreamVideo stream={stream} label={`${t("camera")}: ${member.name}`} mirror={self} /> : <Initials player={player} name={member.name} />}
-      {!stream && member.cam && <small className="zm-tile-note">{t("cameraConnecting")}</small>}
+      {!stream && member.cam && <small className="zm-tile-note"><MiniLoader />{t("cameraConnecting")}</small>}
       <span className="meeting-name">
         <MicIcon on={member.mic} label={member.mic ? t("microphoneOn") : t("microphoneOff")} /> {member.name}
         {self ? ` (${t("you")})` : ""}
@@ -300,6 +301,7 @@ export function MeetingView({
       )}
       {!folded && (busy || (!state.cam && !state.mic)) && (
         <p className="zm-hint" role="status">
+          {busy && <MiniLoader />}
           {busy ? t("openingDevice") : t("devicesOffOnJoin")}
         </p>
       )}

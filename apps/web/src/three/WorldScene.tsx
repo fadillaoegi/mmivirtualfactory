@@ -1,6 +1,7 @@
 import {
   CLIENT_MOVE_HZ,
-  FLOOR_LAYOUTS,
+  besideSpot,
+  layoutFor,
   NPCS,
   NPC_SPOTS,
   STROLL_SPEED,
@@ -9,6 +10,7 @@ import {
   promptZones,
   stationsOn,
   findSeat,
+  floorInfo,
   type SeatRef,
   type FloorNumber,
   type L,
@@ -23,6 +25,7 @@ import * as THREE from "three";
 import { isHurrying, readMoveVector } from "../input/controls";
 import type { Bubble, PeekView, PlayerView, PresenceClient } from "../net/presence";
 import { Avatar, type Motion } from "./Avatar";
+import { CROWD_LAYER, direct } from "./crowd";
 import { Elevator } from "./Building";
 import { Lab, MEZZ_DROP, PEEK_OFFSET } from "./floors/Lab";
 import { Lobby } from "./floors/Lobby";
@@ -33,8 +36,15 @@ import { setFill, zone } from "./lightmap";
 import { REALISTIC } from "./realistic";
 import { StaticBatch } from "./StaticBatch";
 import { AdaptiveQuality, useQuality } from "./quality";
+import { SceneGate } from "./SceneGate";
+import { Walker, type TourLeg } from "./walker";
 import { TagProjector, TagRegistry, useTagAnchor } from "./nametags";
 import { useI18n } from "../i18n";
+import { LoadingCover } from "../ui/Loader";
+import { ContextWatch } from "../ui/Trouble";
+
+/** The loading cover is opaque by then (styles.css). */
+const COVER_MS = 200;
 
 const SELF_TAG = "self";
 const NPC_TAG = "npc";
@@ -72,9 +82,12 @@ function lerpAngle(from: number, to: number, t: number): number {
   return from + d * t;
 }
 
+/** Easy pace behind the guide in the standard look, relative to WALK_SPEED. */
+const TOUR_PACE = 0.65;
+
 const round2 = (v: number) => Math.round(v * 100) / 100;
 
-export type ScenePrompt = { kind: "elevator" } | { kind: "station"; id: string } | { kind: "seat"; table: string; seat: number };
+export type ScenePrompt = { kind: "elevator" } | { kind: "station"; id: string } | { kind: "seat"; table: string; seat: number } | { kind: "door" };
 
 function LocalPlayer({
   client,
@@ -86,6 +99,7 @@ function LocalPlayer({
   selfPos,
   floor,
   seat,
+  tour,
 }: {
   client: PresenceClient;
   look: Look;
@@ -96,6 +110,7 @@ function LocalPlayer({
   selfPos: RefObject<{ x: number; z: number }>;
   floor: FloorNumber;
   seat: SeatRef | null;
+  tour: TourLeg | null;
 }) {
   const group = useRef<THREE.Group>(null);
   useTagAnchor(tags, SELF_TAG, group);
@@ -107,6 +122,11 @@ function LocalPlayer({
     const self = snapshot.players.find((p) => p.id === snapshot.selfId);
     pos.current = self ? { x: self.target.x, z: self.target.z } : layout.spawn();
   }
+  const walker = useRef(new Walker());
+  /** At a tour stop: where the guide stands, to face them while they explain. */
+  const listenTo = useRef<{ x: number; z: number } | null>(null);
+  const tourNow = useRef(tour);
+  tourNow.current = tour;
   const prompt = useRef<PromptZone | null>(null);
   const ry = useRef(Math.PI);
   const sent = useRef({ x: Number.NaN, z: Number.NaN, ry: Number.NaN, at: 0 });
@@ -120,6 +140,10 @@ function LocalPlayer({
     client.onSelfTeleport = (x, z, r) => {
       pos.current = { x, z };
       if (r !== null) ry.current = r;
+      // A late correction: the route starts over from where the server has us.
+      walker.current.stop();
+      const leg = tourNow.current;
+      if (r === null && leg && Math.hypot(x - leg.goal.x, z - leg.goal.z) > 1) leg.onDisplaced();
     };
     return () => {
       client.onSelfTeleport = null;
@@ -131,11 +155,34 @@ function LocalPlayer({
     const dir = seat ? { x: 0, z: 0 } : readMoveVector();
     // Motion speed is relative to WALK_SPEED; the realistic look strolls unless asked to run.
     const pace = REALISTIC && !isHurrying() ? STROLL_SPEED / WALK_SPEED : 1;
-    const mag = Math.min(1, Math.hypot(dir.x, dir.z)) * pace;
-    if (mag > 0.05 * pace) {
+    let mag = Math.min(1, Math.hypot(dir.x, dir.z)) * pace;
+    const follow = walker.current;
+    if (mag > 0.05 * pace || tour?.walking || !tour) listenTo.current = null;
+    if (!tour?.walking) follow.stop();
+    if (tour?.walking && mag > 0.05 * pace) {
+      follow.stop();
+      tour.onInterrupt();
+    } else if (tour?.walking) {
+      mag = 0;
+      if (follow.id !== tour.id && !follow.start(tour.id, layout, pos.current, tour.goal)) tour.onInterrupt();
+      else if (!follow.done) {
+        mag = REALISTIC ? pace : TOUR_PACE;
+        const heading = follow.step(pos.current, WALK_SPEED * mag * dt);
+        if (heading !== null) ry.current = lerpAngle(ry.current, heading, 1 - Math.exp(-dt * 8));
+        if (follow.done) {
+          // The server checks the lift distance: it must know where we stopped.
+          client.sendMove(round2(pos.current.x), round2(pos.current.z), round2(ry.current));
+          const guide = besideSpot(tour.goal, layout);
+          listenTo.current = guide.x === tour.goal.x && guide.z === tour.goal.z ? null : guide;
+          tour.onArrive();
+        }
+      }
+    } else if (mag > 0.05 * pace) {
       pos.current = constrainToWorld({ x: pos.current.x + dir.x * WALK_SPEED * pace * dt, z: pos.current.z + dir.z * WALK_SPEED * pace * dt }, layout);
       ry.current = lerpAngle(ry.current, Math.atan2(dir.x, dir.z), 1 - Math.exp(-dt * 14));
     }
+    const guide = listenTo.current;
+    if (guide && !seat) ry.current = lerpAngle(ry.current, Math.atan2(guide.x - pos.current.x, guide.z - pos.current.z), 1 - Math.exp(-dt * 4));
     motion.current.speed += (mag - motion.current.speed) * (1 - Math.exp(-dt * 10));
 
     let zone: PromptZone | null = null;
@@ -149,7 +196,7 @@ function LocalPlayer({
     }
     if (zone !== prompt.current) {
       prompt.current = zone;
-      onPrompt(zone ? (zone.kind === "station" ? { kind: "station", id: zone.id } : zone.kind === "seat" ? { kind: "seat", table: zone.table, seat: zone.seat } : { kind: "elevator" }) : null);
+      onPrompt(zone ? (zone.kind === "station" ? { kind: "station", id: zone.id } : zone.kind === "seat" ? { kind: "seat", table: zone.table, seat: zone.seat } : { kind: zone.kind }) : null);
     }
 
     selfPos.current.x = pos.current.x;
@@ -164,7 +211,8 @@ function LocalPlayer({
     const x = round2(pos.current.x);
     const z = round2(pos.current.z);
     const r = round2(ry.current);
-    if (!seat && now - s.at >= 1 / CLIENT_MOVE_HZ && (x !== s.x || z !== s.z || Math.abs(r - s.ry) > 0.05)) {
+    // The clock starts over whenever the scene rests (a meeting, a lift ride).
+    if (!seat && (now < s.at || now - s.at >= 1 / CLIENT_MOVE_HZ) && (x !== s.x || z !== s.z || Math.abs(r - s.ry) > 0.05)) {
       client.sendMove(x, z, r);
       sent.current = { x, z, ry: r, at: now };
     }
@@ -181,7 +229,7 @@ function LocalPlayer({
 
   return (
     <group ref={group} userData={{ tagOffset: seat ? (findSeat(floor, seat)?.table.seatHeight ?? 0.48) - 0.78 * (look.gender === "male" ? 1.04 : 1) : 0 }}>
-      <Avatar look={look} motion={motion} seated={seat !== null} seatHeight={seat ? findSeat(floor, seat)?.table.seatHeight : undefined} />
+      <Avatar look={look} motion={motion} seated={seat !== null} seatHeight={seat ? findSeat(floor, seat)?.table.seatHeight : undefined} fine />
     </group>
   );
 }
@@ -257,11 +305,18 @@ function PeekedPlayer({ player }: { player: PeekView }) {
   );
 }
 
-/** Guide NPC: stands still, turns toward you and talks when you walk up. */
-function Guide({ floor, tags, selfPos, onTalk }: { floor: FloorNumber; tags: TagRegistry; selfPos: RefObject<{ x: number; z: number }>; onTalk: (text: L) => void }) {
+const HOME = "home";
+
+/**
+ * Guide NPC: stands at their post, turns toward you and talks when you walk up. On a guided tour they
+ * lead the way, wait when you fall behind, and walk back to their post afterwards.
+ */
+function Guide({ floor, tags, selfPos, layout, tour, onTalk }: { layout: Layout; tour: TourLeg | null; floor: FloorNumber; tags: TagRegistry; selfPos: RefObject<{ x: number; z: number }>; onTalk: (text: L) => void }) {
   const group = useRef<THREE.Group>(null);
   useTagAnchor(tags, NPC_TAG, group);
   const spot = NPC_SPOTS[floor];
+  const at = useRef({ x: spot.x, z: spot.z });
+  const walker = useRef(new Walker());
   const near = useRef(false);
   const line = useRef(0);
   const last = useRef(-Infinity);
@@ -272,10 +327,23 @@ function Guide({ floor, tags, selfPos, onTalk }: { floor: FloorNumber; tags: Tag
     const me = selfPos.current;
     const g = group.current;
     if (!me || !g) return;
-    const d = Math.hypot(me.x - spot.x, me.z - spot.z);
-    const target = d < 6 ? Math.atan2(me.x - spot.x, me.z - spot.z) : 0;
-    g.rotation.y = lerpAngle(g.rotation.y, target, 1 - Math.exp(-Math.min(dt, 0.1) * 4));
-    const isNear = d < 2.8;
+    const step = Math.min(dt, 0.1);
+    const walk = walker.current;
+    const here = at.current;
+    const away = here.x !== spot.x || here.z !== spot.z;
+    if (tour && walk.id !== tour.id) walk.start(tour.id, layout, here, besideSpot(tour.goal, layout));
+    if (!tour && walk.id !== HOME && (away || walk.id !== null)) walk.start(HOME, layout, here, spot, spot);
+    const d = Math.hypot(me.x - here.x, me.z - here.z);
+    // Wait for a guest who is further from the goal and out of reach.
+    const ahead = tour ? Math.hypot(me.x - tour.goal.x, me.z - tour.goal.z) - Math.hypot(here.x - tour.goal.x, here.z - tour.goal.z) : 0;
+    const waits = tour !== null && d > 3.2 && ahead > 1.5;
+    const pace = walk.done || waits ? 0 : Math.min(1, (REALISTIC ? STROLL_SPEED / WALK_SPEED : TOUR_PACE) * 1.12 * (isHurrying() ? 1.9 : 1));
+    const heading = pace > 0 ? walk.step(here, WALK_SPEED * pace * step) : null;
+    motion.current.speed += (pace - motion.current.speed) * (1 - Math.exp(-step * 8));
+    g.position.set(here.x, 0, here.z);
+    const target = heading ?? (d < 6 ? Math.atan2(me.x - here.x, me.z - here.z) : 0);
+    g.rotation.y = lerpAngle(g.rotation.y, target, 1 - Math.exp(-step * (heading === null ? 4 : 8)));
+    const isNear = !tour && walk.done && d < 2.8;
     if (isNear && !near.current && performance.now() - last.current > 7000) {
       last.current = performance.now();
       const lines = NPCS[floor].lines;
@@ -328,7 +396,7 @@ function StationMarkers({ floor, active }: { floor: FloorNumber; active: string 
  * the hundreds of static meshes; batched so they cost a few dozen draw calls. `lang` is part of the
  * batch key because translated labels change the static content.
  */
-export const Environment = memo(function Environment({ floor, selfPos, lang, meetingStage }: { floor: FloorNumber; selfPos: RefObject<{ x: number; z: number }>; lang: Lang; meetingStage: HTMLVideoElement | HTMLCanvasElement | null }) {
+export const Environment = memo(function Environment({ floor, selfPos, lang, meetingStage, ownerAccess = false }: { floor: FloorNumber; selfPos: RefObject<{ x: number; z: number }>; lang: Lang; meetingStage: HTMLVideoElement | HTMLCanvasElement | null; ownerAccess?: boolean }) {
   const baked = floor === 2 ? "lab" : floor === 3 ? "plant" : floor === 1 && REALISTIC ? "lobby" : null;
   // Runs after the batch has decided whether the zone's baked light is usable.
   useEffect(() => setFill(baked), [baked, lang]);
@@ -336,7 +404,7 @@ export const Environment = memo(function Environment({ floor, selfPos, lang, mee
     <StaticBatch key={`${floor}:${lang}`}>
       <group userData={baked ? zone(baked) : {}}>
         {floor === 1 && <Lobby selfPos={selfPos} />}
-        {floor === 2 && <Lab selfPos={selfPos} meetingStage={meetingStage} />}
+        {floor === 2 && <Lab selfPos={selfPos} meetingStage={meetingStage} ownerAccess={ownerAccess} />}
         {floor === 3 && <Plant selfPos={selfPos} />}
         {floor === 4 && <Rooftop lang={lang} selfPos={selfPos} />}
         <Elevator floor={floor} selfPos={selfPos} />
@@ -345,13 +413,22 @@ export const Environment = memo(function Environment({ floor, selfPos, lang, mee
   );
 });
 
+/** Decides who gets full detail when many people share the room. */
+function CrowdDirector() {
+  const camera = useThree((s) => s.camera);
+  useEffect(() => camera.layers.enable(CROWD_LAYER), [camera]);
+  useFrame((state) => direct(state.camera, state.clock.elapsedTime));
+  return null;
+}
+
 export function WorldScene({
   client,
-  floor,
-  sceneKey,
+  floor: floorNow,
+  sceneKey: keyNow,
+  travelling,
   selfId,
-  players,
-  peek,
+  players: playersNow,
+  peek: peekNow,
   bubbles,
   look,
   name,
@@ -360,11 +437,15 @@ export function WorldScene({
   speaking,
   meetingStage,
   paused = false,
+  ownerAccess,
+  tour,
 }: {
   client: PresenceClient;
   floor: FloorNumber;
   /** Changes on every welcome so the scene and local player remount. */
   sceneKey: number;
+  /** The floor the lift is on its way to. */
+  travelling: FloorNumber | null;
   selfId: string | null;
   players: readonly PlayerView[];
   /** Lobby guests shown live in the floor-2 atrium diorama. */
@@ -380,14 +461,48 @@ export function WorldScene({
   meetingStage: HTMLVideoElement | HTMLCanvasElement | null;
   /** The full-screen meeting covers the scene: stop rendering it (a big saving on phones). */
   paused?: boolean;
+  /** The owner's room opens for this guest. */
+  ownerAccess: boolean;
+  /** Where the guided tour goes next; null when exploring alone. */
+  tour: TourLeg | null;
 }) {
+  /** Raised to start over with a new Canvas. */
+  const [canvas, setCanvas] = useState(0);
   const { t, tr, lang } = useI18n();
   const [tags] = useState(() => new TagRegistry());
+
+  // A new floor is swapped in and prepared behind the loading cover: building it stalls the page for a
+  // moment, and until the cover is painted the old picture stays (standing still, with its own guests).
+  const [shown, setShown] = useState({ key: keyNow, floor: floorNow });
+  const [readyFor, setReadyFor] = useState<string | null>(null);
+  const swapping = shown.key !== keyNow;
+  const gate = `${shown.key}:${canvas}`;
+  const ready = !swapping && readyFor === gate;
+  const { key: sceneKey, floor } = shown;
+  const held = useRef({ players: playersNow, peek: peekNow });
+  if (!swapping) held.current = { players: playersNow, peek: peekNow };
+  const { players, peek } = held.current;
+  useEffect(() => {
+    if (!swapping) return;
+    const timer = window.setTimeout(() => setShown({ key: keyNow, floor: floorNow }), COVER_MS);
+    return () => window.clearTimeout(timer);
+  }, [swapping, keyNow, floorNow]);
+  /** The floor last seen, to say where the guest is going. */
+  const [seen, setSeen] = useState<FloorNumber | null>(null);
+  useEffect(() => {
+    if (ready) setSeen(floor);
+  }, [ready, floor]);
+  const covered = !ready || travelling !== null;
+  const bound = floorInfo(travelling ?? floorNow);
+  const words = seen === null ? t("openingDoors") : seen === bound.floor ? t("reconnecting") : t("goingTo").replace("{floor}", `${bound.label === "R" ? t("rooftop") : `${t("floorWord")} ${bound.label}`} · ${tr(bound.name)}`);
+  // While the cover fades away its text stays.
+  const label = useRef(words);
+  if (covered) label.current = words;
   const others = players.filter((p) => p.id !== selfId);
   const selfBubble = selfId ? bubbles.get(selfId) : undefined;
   const selfPos = useRef({ x: 0, z: 100 });
-  const layout = FLOOR_LAYOUTS[floor];
-  const zones = useMemo(() => promptZones(floor), [floor]);
+  const layout = layoutFor(floor, ownerAccess);
+  const zones = useMemo(() => promptZones(floor, ownerAccess), [floor, ownerAccess]);
   const npc = NPCS[floor];
 
   const [npcSay, setNpcSay] = useState<{ id: number; text: string } | null>(null);
@@ -402,23 +517,26 @@ export function WorldScene({
   );
   useEffect(() => {
     setNpcSay(null);
+    if (!ready) return;
     // Greet on arrival.
     const timer = window.setTimeout(() => say(npc.lines[0] as L), 900);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sceneKey]);
+  }, [ready]);
 
   const promptForScene = useCallback((p: ScenePrompt | null) => onPrompt(p ? { scene: sceneKey, ...p } : null), [onPrompt, sceneKey]);
   const { dpr } = useQuality();
   const background = floor === 4 ? "#2a1d3a" : floor === 1 ? "#d5d5d1" : "#e9e1d8";
 
   return (
+    <>
     <div className="stage">
       <Canvas
+        key={canvas}
         className="stage-canvas"
         dpr={dpr}
         shadows="percentage"
-        frameloop={paused ? "never" : "always"}
+        frameloop={paused || !ready ? "never" : "always"}
         camera={{ fov: 50, position: [0, 10, 18], near: 0.1, far: 500 }}
         gl={{ antialias: true, powerPreference: "high-performance", stencil: false }}
         onCreated={({ gl }) => {
@@ -426,18 +544,20 @@ export function WorldScene({
         }}
       >
         <color attach="background" args={[background]} />
+        <ContextWatch hidden={paused} onRestored={() => setCanvas((n) => n + 1)} />
+        <CrowdDirector />
         <AdaptiveQuality scene={`${floor}:${sceneKey}`} />
         {floor !== 4 && floor !== 1 && <fog attach="fog" args={[background, 28, 70]} />}
         <group key={sceneKey}>
-          <Environment floor={floor} selfPos={selfPos} lang={lang} meetingStage={meetingStage} />
+          <Environment floor={floor} selfPos={selfPos} lang={lang} meetingStage={meetingStage} ownerAccess={ownerAccess} />
           {REALISTIC && (
             <Suspense fallback={null}>
               <RealProps floor={floor} selfPos={selfPos} />
             </Suspense>
           )}
           <StationMarkers floor={floor} active={activeStation} />
-          <LocalPlayer client={client} look={look} tags={tags} layout={layout} zones={zones} onPrompt={promptForScene} selfPos={selfPos} floor={floor} seat={players.find((p) => p.id === selfId)?.seat ?? null} />
-          <Guide floor={floor} tags={tags} selfPos={selfPos} onTalk={say} />
+          <LocalPlayer client={client} look={look} tags={tags} layout={layout} zones={zones} onPrompt={promptForScene} selfPos={selfPos} floor={floor} seat={players.find((p) => p.id === selfId)?.seat ?? null} tour={tour} />
+          <Guide floor={floor} tags={tags} selfPos={selfPos} layout={layout} tour={tour} onTalk={say} />
         </group>
         {others.map((p) => (
           <RemotePlayer key={p.id} player={p} tags={tags} floor={floor} />
@@ -452,6 +572,7 @@ export function WorldScene({
           </group>
         )}
         <TagProjector registry={tags} />
+        {!swapping && <SceneGate key={gate} onReady={() => setReadyFor(gate)} />}
       </Canvas>
       <div className="nametags" aria-label={t("visitorsAria")}>
         <div ref={tags.element(SELF_TAG)} className="tag">
@@ -487,5 +608,8 @@ export function WorldScene({
         })}
       </div>
     </div>
+      {/* Outside the stage, so it also covers the buttons and the chat. */}
+      <LoadingCover show={covered} label={label.current} />
+    </>
   );
 }

@@ -929,7 +929,7 @@ function StageScreen({ source }: { source: HTMLVideoElement | HTMLCanvasElement 
  * hidden (like the floor-1 service door) until the guest walks in through the sliding east door;
  * the shell then hides so the follow camera keeps sight of the player.
  */
-function OwnerMeetingRoom({ selfPos, stage }: { selfPos: RefObject<{ x: number; z: number }>; stage: HTMLVideoElement | HTMLCanvasElement | null }) {
+function OwnerMeetingRoom({ selfPos, stage, unlocked }: { unlocked: boolean; selfPos: RefObject<{ x: number; z: number }>; stage: HTMLVideoElement | HTMLCanvasElement | null }) {
   const m = LAB.mezz;
   const sx = (m.wallSouth.minX + m.wallSouth.maxX) / 2;
   const sw = m.wallSouth.maxX - m.wallSouth.minX;
@@ -943,7 +943,7 @@ function OwnerMeetingRoom({ selfPos, stage }: { selfPos: RefObject<{ x: number; 
     const me = selfPos.current;
     const inside = me.x < -1.2 && me.z < -6.9;
     if (shell.current) shell.current.visible = !inside;
-    const near = Math.hypot(me.x - m.wallEast.maxX, me.z - doorZ) < 2.6;
+    const near = unlocked && Math.hypot(me.x - m.wallEast.maxX, me.z - doorZ) < 2.6;
     open.current += ((near ? 1 : 0) - open.current) * (1 - Math.exp(-Math.min(dt, 0.1) * 6));
     const slide = open.current * 0.62;
     if (north.current) north.current.position.z = doorZ - 0.3 - slide;
@@ -1044,7 +1044,7 @@ function OutOfTheWay({ selfPos, when, children }: { selfPos: RefObject<{ x: numb
  * (north wall), the active-ingredient hologram (centre), design studio desks (east), consultation
  * tables (south) and the legal desk (south-east).
  */
-export function Lab({ selfPos, meetingStage }: { selfPos: RefObject<{ x: number; z: number }>; meetingStage: HTMLVideoElement | HTMLCanvasElement | null }) {
+export function Lab({ selfPos, meetingStage, ownerAccess }: { ownerAccess: boolean; selfPos: RefObject<{ x: number; z: number }>; meetingStage: HTMLVideoElement | HTMLCanvasElement | null }) {
   return (
     <group>
       {REALISTIC ? <RealShell height={WALL_HEIGHT} wall="#eceeee" floor={<Real.Floor />} ceiling={<Real.Ceiling />} northGap={LAB.mezz.void}><RoomLight selfPos={selfPos} at={[-2, 1.9, 2]} sun={0.75} mirror={0.6} /></RealShell> : <>
@@ -1075,7 +1075,7 @@ export function Lab({ selfPos, meetingStage }: { selfPos: RefObject<{ x: number;
       <DesignDesk box={LAB.designDesks[1]} label="DESAIN KEMASAN" mood={["#8fae8b", "#f4ead8", "#7a942e"]} />
       <ArrivalCorridor selfPos={selfPos} />
       <MezzanineOverlook />
-      <OwnerMeetingRoom selfPos={selfPos} stage={meetingStage} />
+      <OwnerMeetingRoom selfPos={selfPos} stage={meetingStage} unlocked={ownerAccess} />
       {/* mood board on the studio side of the corridor wall */}
       <group position={[9.88, 0, -3]} rotation={[0, -Math.PI / 2, 0]}>
         <mesh position={[0, 2.2, 0]}>

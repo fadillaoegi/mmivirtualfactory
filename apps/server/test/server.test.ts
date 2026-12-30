@@ -6,7 +6,7 @@ let server: TestServer;
 
 beforeAll(async () => {
   server = await startServer();
-  await server.pool.query("TRUNCATE guests");
+  await server.pool.query("TRUNCATE guests CASCADE");
 });
 afterAll(async () => {
   await server.close();

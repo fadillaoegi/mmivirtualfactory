@@ -7,3 +7,6 @@ export * from "./stations";
 export * from "./protocol";
 export * from "./tables";
 export * from "./calls";
+export * from "./path";
+export * from "./tour";
+export * from "./face";

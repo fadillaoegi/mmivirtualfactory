@@ -16,6 +16,19 @@ export const MIGRATIONS: readonly { id: string; sql: string }[] = [
       );
     `,
   },
+  {
+    // One face per guest; it goes when the guest goes. The id changes with every scan.
+    id: "002_faces",
+    sql: `
+      CREATE TABLE faces (
+        guest_id uuid PRIMARY KEY REFERENCES guests (id) ON DELETE CASCADE,
+        id uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
+        image bytea NOT NULL,
+        details jsonb NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
+    `,
+  },
 ];
 
 /** Applies pending migrations in one transaction, guarded by an advisory lock (safe with several instances). */

@@ -1,6 +1,6 @@
 /**
  * Development tool, not part of the build: ray traces the lamps of one zone into its light map.
- * Open `/bake.html?zone=annex|lab|plant` (add `&realistic` for the realistic look, which also has `lobby`) on the dev server; it saves the images and reports here.
+ * Open `/bake.html?zone=annex|lab|plant` (realistic look, which also has `lobby`; add `&classic` for the light look) on the dev server; it saves the images and reports here.
  * See docs/RENDERING.md.
  */
 import { Canvas, useThree } from "@react-three/fiber";

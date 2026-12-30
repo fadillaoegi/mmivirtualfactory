@@ -1,4 +1,4 @@
-import { LAB, LOBBY, ROOF, type FloorNumber, type Vec2 } from "./layout";
+import { LAB, LOBBY, OWNER_TABLE_ID, ROOF, type FloorNumber, type Vec2 } from "./layout";
 import { l, type L } from "./i18n";
 
 export interface SeatRef { table: string; seat: number }
@@ -29,7 +29,7 @@ function table(floor: FloorNumber, prefix: string, i: number, p: Vec2, count: nu
 /** Private table inside the owner's meeting room on the floor-2 mezzanine. */
 const OWNER_TABLE: TableDef = {
   ...table(2, "owner", 0, LAB.mezz.table, 4, 1.1, Math.PI / 4, 0.5, 1.0),
-  id: "owner",
+  id: OWNER_TABLE_ID,
   title: l("Meja Owner", "Owner's Table"),
 };
 

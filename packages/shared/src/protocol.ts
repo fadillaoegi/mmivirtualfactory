@@ -37,6 +37,9 @@ export const clientMessageSchema = z.discriminatedUnion("t", [
   z.strictObject({ t: z.literal("present_request"), mode: z.enum(PRESENT_MODES) }),
   z.strictObject({ t: z.literal("present_decide"), id: z.string().min(1).max(32), allow: z.boolean() }),
   z.strictObject({ t: z.literal("present_stop") }),
+  // Moderation: only guests who unlocked staff mode (checked on the server).
+  z.strictObject({ t: z.literal("staff_mute"), id: z.string().min(1).max(32), on: z.boolean() }),
+  z.strictObject({ t: z.literal("staff_remove"), id: z.string().min(1).max(32) }),
   z.strictObject({ t: z.literal("present_page"), page: z.number().int().min(1).max(SLIDES_MAX_PAGES), pages: z.number().int().min(1).max(SLIDES_MAX_PAGES) }),
 ]);
 export type ClientMessage = z.infer<typeof clientMessageSchema>;
@@ -84,6 +87,16 @@ export interface PeekPlayer {
   ry: number;
 }
 
+/** One visitor in the staff panel, on any floor. */
+export interface StaffGuest {
+  id: string;
+  name: string;
+  floor: FloorNumber;
+  muted: boolean;
+  /** Fellow staff can not be muted or removed. */
+  staff: boolean;
+}
+
 export type ServerMessage =
   | {
       t: "welcome";
@@ -114,13 +127,23 @@ export type ServerMessage =
   | { t: "chat"; msg: ChatMessage }
   /** Meeting chat line, sent to the members of one table call only; never stored, never a bubble. */
   | { t: "call_chat"; msg: ChatMessage }
+  /** Chat lines taken down by staff. */
+  | { t: "chat_removed"; ids: string[] }
+  /** What this guest may do beyond a normal visit. */
+  | { t: "access"; owner: boolean; staff: boolean }
+  /** Staff only: everyone in the building. */
+  | { t: "staff_guests"; guests: StaffGuest[] }
   | { t: "counts"; counts: Record<FloorNumber, number> }
   | { t: "error"; code: ErrorCode; message: L };
 
-export type ErrorCode = "chat_invalid" | "chat_rate_limited" | "seat_denied" | "screen_busy" | "present" | "call_chat";
+export type ErrorCode = "chat_invalid" | "chat_rate_limited" | "seat_denied" | "screen_busy" | "present" | "call_chat" | "muted" | "staff";
 
 /** WebSocket close codes used by the server (4000–4999 are application codes). */
 export const CloseCode = {
   TooManyInvalid: 4001,
   RateLimited: 4002,
+  /** Staff ended this guest's visit; reconnecting is refused for a while. */
+  Removed: 4003,
+  /** The guest deleted their own data. */
+  Forgotten: 4004,
 } as const;

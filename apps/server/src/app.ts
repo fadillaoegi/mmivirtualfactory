@@ -7,7 +7,10 @@ import { createPool, type Pool } from "./db/pool";
 import { makeGuestResolver, registerRoutes } from "./http/routes";
 import { registerSlideRoutes } from "./http/slides";
 import { hashSessionToken, isWellFormedToken, sessionCookieName } from "./http/session";
+import { registerFace } from "./http/face";
+import { registerUnlock } from "./http/unlock";
 import { registerWeb } from "./http/static";
+import { Moderation } from "./moderation";
 import { PresenceHub, type HubOptions } from "./realtime/hub";
 import { attachWebSocket } from "./realtime/upgrade";
 
@@ -15,6 +18,7 @@ export interface AppOverrides {
   hub?: Partial<HubOptions>;
   profileWritesPerMinute?: number;
   slideUploadsPerMinute?: number;
+  unlockTriesPerMinute?: number;
   logger?: boolean;
 }
 
@@ -27,7 +31,8 @@ export interface FactoryApp {
 
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
-  "script-src 'self'",
+  // WebAssembly only (the face scan); it does not allow eval of scripts.
+  "script-src 'self' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
@@ -42,7 +47,6 @@ export async function buildApp(config: Config, overrides: AppOverrides = {}): Pr
   const pool = createPool(config.databaseUrl);
   await migrate(pool);
   const guests = new GuestRepository(pool);
-  const hub = new PresenceHub(overrides.hub);
   const resolveGuest = makeGuestResolver(guests, config.production);
 
   const app = Fastify({
@@ -52,6 +56,9 @@ export async function buildApp(config: Config, overrides: AppOverrides = {}): Pr
     bodyLimit: 16 * 1024,
   });
 
+  const moderation = new Moderation();
+  const hub = new PresenceHub({ audit: (action, detail) => app.log.warn({ action, ...detail }, "staff action"), ...overrides.hub }, moderation);
+
   await app.register(fastifyCookie);
 
   app.addHook("onSend", async (_request, reply, payload) => {
@@ -60,7 +67,8 @@ export async function buildApp(config: Config, overrides: AppOverrides = {}): Pr
     reply.header("X-Frame-Options", "DENY");
     reply.header("Permissions-Policy", "camera=(self), microphone=(self), display-capture=(self), geolocation=()");
     const type = String(reply.getHeader("content-type") ?? "");
-    if (type.startsWith("text/html")) reply.header("Content-Security-Policy", CONTENT_SECURITY_POLICY);
+    // A worker does not take over the page's policy; it goes by the header of its own script.
+    if (/^(text\/html|(text|application)\/javascript)/.test(type)) reply.header("Content-Security-Policy", CONTENT_SECURITY_POLICY);
     return payload;
   });
 
@@ -69,15 +77,29 @@ export async function buildApp(config: Config, overrides: AppOverrides = {}): Pr
     hub,
     production: config.production,
     allowedOrigins: config.allowedOrigins,
-    profileWritesPerMinute: overrides.profileWritesPerMinute ?? 30,
+    profileWritesPerMinute: overrides.profileWritesPerMinute ?? 60,
     resolveGuest,
     voiceIceServers: config.voiceIceServers,
     turn: config.turn,
+    whatsapp: config.whatsapp,
+    guestRetentionDays: config.guestRetentionDays,
+    faceScan: config.faceScan,
+    moderation,
   });
+  registerUnlock(app, {
+    hub,
+    moderation,
+    resolveGuest,
+    ownerRoomPin: config.ownerRoomPin,
+    staffPin: config.staffPin,
+    triesPerMinute: overrides.unlockTriesPerMinute ?? 5,
+  });
+  registerFace(app, { guests, hub, moderation, resolveGuest, mode: config.faceScan });
   registerSlideRoutes(app, { hub, resolveGuest, uploadsPerMinute: overrides.slideUploadsPerMinute ?? 6 });
 
   if (config.webDist) {
-    await registerWeb(app, config.webDist);
+    // Link previews need an absolute image address: the public site is the first https origin.
+    await registerWeb(app, config.webDist, [...config.allowedOrigins].find((o) => o.startsWith("https://")) ?? null);
   }
 
   const cookieName = sessionCookieName(config.production);
@@ -98,11 +120,21 @@ export async function buildApp(config: Config, overrides: AppOverrides = {}): Pr
 
   hub.start();
 
+  const cleanUp = () =>
+    guests.deleteInactive(config.guestRetentionDays).then(
+      (n) => n > 0 && app.log.info({ deleted: n }, "inactive guests deleted"),
+      (error: unknown) => app.log.warn({ error }, "deleting inactive guests failed"),
+    );
+  await cleanUp();
+  const cleanUpTimer = setInterval(cleanUp, 24 * 3_600_000);
+  cleanUpTimer.unref();
+
   return {
     app,
     hub,
     pool,
     close: async () => {
+      clearInterval(cleanUpTimer);
       hub.stop();
       await app.close();
       await pool.end();

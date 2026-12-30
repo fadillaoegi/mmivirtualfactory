@@ -1,9 +1,10 @@
-import { useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useFrame } from "@react-three/fiber";
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { applyLightmap } from "./lightmap";
+import { usePrepared } from "./ready";
 import { REALISTIC } from "./realistic";
 import { metricUVs, type SurfaceKind } from "./surfaces";
 
@@ -198,6 +199,7 @@ function build(root: THREE.Object3D, batch: Batch): void {
     batch.merged.push(merged);
     for (const { mesh } of items) {
       mesh.visible = false;
+      mesh.userData["merged"] = true;
       batch.hidden.push(mesh);
     }
   }
@@ -224,7 +226,10 @@ export function StaticBatch({ children }: { children: ReactNode }) {
         mesh.removeFromParent();
         mesh.geometry.dispose();
       }
-      for (const mesh of batch.hidden) mesh.visible = true;
+      for (const mesh of batch.hidden) {
+        mesh.visible = true;
+        delete mesh.userData["merged"];
+      }
     };
   }, []);
   return <group ref={root}>{children}</group>;
@@ -234,27 +239,16 @@ export function StaticBatch({ children }: { children: ReactNode }) {
  * Renders its children (including their lights) only while `shown(selfPos)` holds — for rooms
  * that are fully hidden behind walls until the guest walks up. Every point light in view is paid
  * for by every lit pixel, so a closed-off warehouse should not light the lobby's shaders.
- * Shaders for the "shown" light setup are compiled up front so opening the door never hitches.
+ * Shaders for the "shown" light setup are prepared up front so opening the door never hitches.
  */
 export function Reveal({ selfPos, shown, children }: { selfPos: RefObject<{ x: number; z: number }>; shown: (me: { x: number; z: number }) => boolean; children: ReactNode }) {
   const group = useRef<THREE.Group>(null);
-  const gl = useThree((s) => s.gl);
-  const scene = useThree((s) => s.scene);
-  const camera = useThree((s) => s.camera);
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const g = group.current;
-      if (!g || g.visible) return;
-      g.visible = true;
-      try {
-        gl.compile(scene, camera);
-      } finally {
-        g.visible = shown(selfPos.current);
-      }
-    }, 1200);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gl, scene, camera]);
+  usePrepared(() => {
+    if (group.current) group.current.visible = true;
+    return () => {
+      if (group.current) group.current.visible = shown(selfPos.current);
+    };
+  });
   useFrame(() => {
     if (group.current) group.current.visible = shown(selfPos.current);
   });

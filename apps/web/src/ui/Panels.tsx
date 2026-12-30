@@ -2,6 +2,7 @@ import { CHAT_MAX, FLOORS, findStation, type FloorNumber } from "@mmivf/shared";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "../i18n";
 import type { ChatLine } from "../net/presence";
+import { WhatsappLink } from "./Contact";
 
 const FLOOR_ICONS: Record<FloorNumber, string> = { 1: "🛎️", 2: "🧪", 3: "🏭", 4: "🌿" };
 
@@ -79,6 +80,9 @@ export function InfoCard({ id, onClose }: { id: string; onClose: () => void }) {
           ))}
         </ul>
       )}
+      <WhatsappLink topic={tr(station.title)} className="btn btn--whatsapp info-contact">
+        <span aria-hidden>📞</span> {t("askWhatsapp")}
+      </WhatsappLink>
     </aside>
   );
 }

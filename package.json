@@ -10,10 +10,10 @@
   "scripts": {
     "db:up": "docker compose up -d --wait postgres",
     "db:down": "docker compose stop postgres",
-    "dev": "pnpm --parallel --filter @mmivf/server --filter @mmivf/web dev",
+    "dev": "pnpm db:up && pnpm --parallel --filter @mmivf/server --filter @mmivf/web dev",
     "typecheck": "pnpm -r --workspace-concurrency=1 typecheck",
     "test": "pnpm --filter @mmivf/shared test && pnpm --filter @mmivf/server test && pnpm test:web",
-    "test:web": "pnpm --filter @mmivf/server exec node --import tsx --test ../web/test/call-client.test.ts",
+    "test:web": "pnpm --filter @mmivf/server exec node --import tsx --test ../web/test/call-client.test.ts ../web/test/face-warp.test.ts ../web/test/face-scan.test.ts",
     "test:unit": "pnpm --filter @mmivf/shared test",
     "build": "pnpm --filter @mmivf/web build && pnpm --filter @mmivf/server build",
     "start": "node --env-file-if-exists=.env apps/server/dist/main.js"

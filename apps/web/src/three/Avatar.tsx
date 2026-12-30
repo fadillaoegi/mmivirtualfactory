@@ -3,9 +3,10 @@ import { lazy, Suspense, type RefObject } from "react";
 import * as THREE from "three";
 import { rig, SkinnedRig } from "./SkinnedRig";
 import { Headset } from "./Headset";
+import { track } from "./ready";
 import { REALISTIC } from "./realistic";
 
-const Human = lazy(() => import("./Human"));
+const Human = lazy(() => track("people", import("./Human")));
 // Start downloading right away, while the guest is still on the check-in page.
 if (REALISTIC) void import("./Human").then((m) => m.preload(["woman-hijab"]));
 
@@ -237,6 +238,8 @@ interface AvatarProps {
   motion?: RefObject<Motion>;
   seated?: boolean;
   seatHeight?: number;
+  /** Our own avatar or a close-up: a sharper scanned face. */
+  fine?: boolean;
 }
 
 export function Avatar(props: AvatarProps) {
@@ -245,7 +248,7 @@ export function Avatar(props: AvatarProps) {
     <>
       <ContactShadow />
       <Suspense fallback={null}>
-        <Human look={props.look} motion={props.motion} seated={props.seated ?? false} seatHeight={props.seatHeight ?? 0.48} />
+        <Human look={props.look} motion={props.motion} seated={props.seated ?? false} seatHeight={props.seatHeight ?? 0.48} fine={props.fine ?? false} />
       </Suspense>
     </>
   );

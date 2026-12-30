@@ -1,10 +1,11 @@
 import { characterFor, CHARACTERS, type CharacterId, type Look } from "@mmivf/shared";
 import { useFrame, useLoader } from "@react-three/fiber";
-import { useLayoutEffect, useMemo, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
 import type { Motion } from "./Avatar";
+import { join, leave, timeFor, type Member } from "./crowd";
 import { FILL } from "./lightmap";
 
 /**
@@ -57,6 +58,7 @@ function materialsFor(id: CharacterId, images: readonly THREE.Texture[]): Record
       // blend keeps the canvas opaque, or the page would shine through the strand edges.
       ...(!NO_HAIR.includes(id) && { opacity: new THREE.MeshStandardMaterial({ map: texture("hair", true), alphaTest: 0.35, alphaToCoverage: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, side: THREE.DoubleSide, roughness: 0.62, lightMap: FILL }) }),
     };
+    for (const [part, m] of Object.entries(set)) m.userData["part"] = part;
     materials.set(id, set);
   }
   return set;
@@ -74,7 +76,44 @@ export function preload(ids: readonly CharacterId[]): void {
 
 const approach = (from: number, to: number, rate: number, dt: number) => from + (to - from) * (1 - Math.exp(-dt * rate));
 
-export default function Human({ look, motion, seated, seatHeight }: { look: Look; motion?: RefObject<Motion>; seated: boolean; seatHeight: number }) {
+/**
+ * Takes the ~80 bones out of the scene. three.js walks and recomputes every object in the scene on
+ * each pass (picture, shadows, reflection), which for a room full of people cost more than drawing
+ * them. Here the bones live in the person's own space, all parts share one skeleton, and
+ * `pose()` recomputes it only when the person was animated.
+ */
+function detachBones(meshes: readonly THREE.SkinnedMesh[]): { bones: THREE.Object3D; place: THREE.Matrix4; skeleton: THREE.Skeleton; pose: () => void } {
+  const first = meshes[0]!;
+  // The model has no parent yet, so world space is the person's space.
+  const place = first.matrixWorld.clone();
+  const back = place.clone().invert();
+  const skeleton = new THREE.Skeleton(first.skeleton.bones, first.skeleton.boneInverses.map((m) => m.clone().multiply(first.bindMatrix).multiply(back)));
+  for (const m of meshes) {
+    m.bindMode = THREE.DetachedBindMode;
+    m.bind(skeleton, place);
+  }
+  let bones: THREE.Object3D = skeleton.bones[0]!;
+  // Up to the branch that holds only bones; its parent (at the origin) also holds the meshes.
+  const holdsMesh = (o: THREE.Object3D) => {
+    let found = false;
+    o.traverse((c) => (found ||= c === first));
+    return found;
+  };
+  while (bones.parent && !holdsMesh(bones.parent)) bones = bones.parent;
+  bones.removeFromParent();
+  skeleton.update = () => {};
+  return {
+    bones,
+    place,
+    skeleton,
+    pose: () => {
+      bones.updateMatrixWorld(true);
+      THREE.Skeleton.prototype.update.call(skeleton);
+    },
+  };
+}
+
+export default function Human({ look, motion, seated, seatHeight, fine = false }: { /** Seen from close by: a sharper face. */ fine?: boolean; look: Look; motion?: RefObject<Motion>; seated: boolean; seatHeight: number }) {
   const id = characterFor(look);
   const sex = CHARACTERS[id].look.gender === "female" ? "f" : "m";
   const model = useLoader(GLTFLoader, url(`${id}.glb`));
@@ -82,13 +121,16 @@ export default function Human({ look, motion, seated, seatHeight }: { look: Look
 
   const images = useLoader(THREE.TextureLoader, imagesOf(id));
 
+  const member = useRef<Member | null>(null);
   const rig = useMemo(() => {
     const root = clone(model.scene);
+    const meshes: THREE.SkinnedMesh[] = [];
     const set = materialsFor(id, images);
     const lids: { bone: THREE.Object3D; rest: THREE.Vector3; closed: THREE.Vector3 }[] = [];
     root.traverse((o) => {
       if (o instanceof THREE.SkinnedMesh) {
         o.material = set[(o.material as THREE.Material).name] ?? set["body"]!;
+        meshes.push(o);
         o.castShadow = true;
         o.receiveShadow = true;
         // Covers every pose (model space is centimetres), so culling never skins on the CPU.
@@ -102,14 +144,15 @@ export default function Human({ look, motion, seated, seatHeight }: { look: Look
       const turn = o.parent!.getWorldQuaternion(new THREE.Quaternion()).invert();
       lids.push({ bone: o, rest: o.position.clone(), closed: o.position.clone().add(new THREE.Vector3(0, -1.05, 0.12).applyQuaternion(turn)) });
     });
-    const mixer = new THREE.AnimationMixer(root);
+    const { bones, place, skeleton, pose } = detachBones(meshes);
+    const mixer = new THREE.AnimationMixer(bones);
     const action = (name: string, weight: number) => {
       const clip = THREE.AnimationClip.findByName(library.animations, name)!;
       const a = mixer.clipAction(clip).setEffectiveWeight(weight);
       a.time = Math.random() * clip.duration;
       return a;
     };
-    return { root, mixer, lids, idle: action("idle", 1), walk: action("walk", 0), run: action("run", 0), sit: action("sit", 0), wave: action("wave", 0) };
+    return { root, meshes, place, skeleton, pose, mixer, lids, idle: action("idle", 1), walk: action("walk", 0), run: action("run", 0), sit: action("sit", 0), wave: action("wave", 0) };
   }, [model, library, images, id]);
 
   useLayoutEffect(() => {
@@ -121,20 +164,38 @@ export default function Human({ look, motion, seated, seatHeight }: { look: Look
     }
     // Nobody is ever drawn in the model's rest pose.
     rig.mixer.update(0);
+    rig.pose();
+    const me = (member.current = join(rig.root, rig.meshes));
     return () => {
+      leave(me);
+      member.current = null;
       for (const a of actions) a.stop();
-      rig.root.traverse((o) => {
-        if (o instanceof THREE.SkinnedMesh) o.skeleton.dispose();
-      });
+      rig.skeleton.dispose();
     };
   }, [rig]);
+
+  const face = look.face;
+  useEffect(() => {
+    if (!face) return;
+    let undo: (() => void) | null = null, gone = false;
+    void (async () => {
+      const [{ getFace }, { inTurn, wear }] = await Promise.all([import("../face/store"), import("../face/wear")]);
+      const ready = await getFace(face);
+      if (ready) await inTurn(() => !gone && (undo = wear(id, rig.meshes, rig.place, rig.skeleton.bones, ready, fine ? 1024 : 512)));
+    })().catch((error: unknown) => console.warn("face not shown", error));
+    return () => {
+      gone = true;
+      undo?.();
+    };
+  }, [face, rig, id, fine]);
 
   const sitting = useRef(seated ? 1 : 0);
   const waving = useRef(0);
   const blink = useRef(1 + Math.random() * 3);
 
   useFrame((_, rawDt) => {
-    const dt = Math.min(rawDt, 0.1);
+    const dt = member.current ? timeFor(member.current, Math.min(rawDt, 0.1)) : 0;
+    if (dt === 0) return;
     const speed = seated ? 0 : THREE.MathUtils.clamp(motion?.current?.speed ?? 0, 0, 1);
     const sit = (sitting.current = approach(sitting.current, seated ? 1 : 0, 7, dt));
     const wantsWave = !!motion?.current?.wave && speed < 0.2;
@@ -163,6 +224,7 @@ export default function Human({ look, motion, seated, seatHeight }: { look: Look
     if (blink.current < -0.16) blink.current = 1.6 + Math.random() * 4;
     const shut = blink.current < 0 ? Math.sin((-blink.current / 0.16) * Math.PI) : 0;
     for (const l of rig.lids) l.bone.position.lerpVectors(l.rest, l.closed, shut);
+    rig.pose();
 
     rig.root.position.y = sit * (seatHeight - CHAIR * (SCALE / 0.01));
   });

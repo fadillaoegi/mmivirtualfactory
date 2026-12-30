@@ -110,6 +110,33 @@ kbd {
   background: rgba(67, 92, 16, 0.08);
 }
 
+/* ---------- loading ---------- */
+.loader { --loader: 104px; display: grid; justify-items: center; gap: 1.1rem; color: var(--brand); font-weight: 700; text-align: center; }
+.loader p { margin: 0; }
+.loader-mark { position: relative; display: block; width: var(--loader); height: var(--loader); border-radius: 50%; }
+.loader-mark img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.loader-base { opacity: 0.22; }
+/* The window rises while the logo inside sinks by as much: the logo stands still and fills up. */
+.loader-fill { position: absolute; inset: 0; overflow: hidden; border-radius: 50%; animation: loader-rise 2.4s cubic-bezier(0.45, 0, 0.25, 1) infinite; }
+.loader-fill img { animation: loader-sink 2.4s cubic-bezier(0.45, 0, 0.25, 1) infinite; }
+.loader-ring { position: absolute; inset: -13%; border-radius: 50%; background: conic-gradient(from 0deg, transparent 25%, currentColor); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - max(2px, var(--loader) * 0.04)), #000 calc(100% - max(2px, var(--loader) * 0.04) + 0.5px)); mask: radial-gradient(farthest-side, transparent calc(100% - max(2px, var(--loader) * 0.04)), #000 calc(100% - max(2px, var(--loader) * 0.04) + 0.5px)); animation: loader-turn 1.1s linear infinite; }
+@keyframes loader-rise { 0% { transform: translateY(100%); opacity: 1; } 65%, 82% { transform: translateY(0); opacity: 1; } 100% { transform: translateY(0); opacity: 0; } }
+@keyframes loader-sink { 0% { transform: translateY(-100%); } 65%, 100% { transform: translateY(0); } }
+@keyframes loader-turn { to { transform: rotate(360deg); } }
+.loader--mini { --loader: 1.15em; color: inherit; display: inline-block; margin: 0 0.6em 0 0.3em; vertical-align: -0.25em; }
+.loader--mini .loader-ring { inset: -26%; }
+.loading-cover { position: absolute; inset: 0; z-index: 1; display: grid; place-content: center; padding: 1rem; background: radial-gradient(circle at 50% 35%, #fff, var(--mist)); transition: opacity 0.16s ease-out, visibility 0s; }
+/* Over the buttons and the chat, under dialogs. */
+.factory > .loading-cover { z-index: 25; }
+/* The person's own backdrop stays; a quick change of clothes shows no loader at all. */
+.creator-stage > .loading-cover:not(.loading-cover--gone) { background: none; transition-delay: 0.12s; }
+.loading-cover--gone { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.45s ease-in, visibility 0s 0.45s; }
+.loading-cover--gone * { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .loader-fill, .loader-fill img { animation: none; }
+  .loader-ring { animation-duration: 3s; }
+}
+
 /* ---------- splash ---------- */
 .splash {
   height: 100%;
@@ -351,6 +378,9 @@ kbd {
   padding: 0.5rem 0.9rem 0.5rem 0.5rem;
   min-width: 0;
 }
+.hud-title > div {
+  min-width: 0;
+}
 .hud-title strong {
   display: block;
   color: var(--brand);
@@ -359,8 +389,12 @@ kbd {
   text-overflow: ellipsis;
 }
 .hud-title small {
+  display: block;
   color: var(--muted);
   font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .dot {
   display: inline-block;
@@ -387,15 +421,25 @@ kbd {
 
 /* Narrow phones: tighter header pills so the title and actions never collide. */
 @media (max-width: 520px) {
+  /* Two short rows: language and visitors, then contact, tour and profile. */
   .hud-actions {
-    flex-direction: column;
-    align-items: flex-end;
+    display: grid;
+    grid-template-columns: auto auto auto;
+    justify-items: end;
     gap: 0.4rem;
   }
+  .hud-visitors {
+    order: -1;
+  }
+  .hud-actions .lang-switch {
+    order: -2;
+    grid-column: span 2;
+  }
+  .hud-actions .btn-text {
+    display: none;
+  }
   .hud-actions .btn {
-    max-width: 9.5rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    padding: 0.5rem 0.7rem;
   }
   .hud-title {
     padding: 0.4rem 0.7rem 0.4rem 0.4rem;
@@ -1152,3 +1196,127 @@ kbd {
 .present-request > span { flex: 1; min-width: 10rem; }
 .present-request .btn { font-size: 0.75rem; padding: 0.4rem 0.7rem; }
 .nametag--speaking { box-shadow: 0 0 0 3px rgba(144, 186, 57, 0.55), 0 0 14px rgba(144, 186, 57, 0.6); }
+
+/* ---------- visitors, PIN and contact ---------- */
+.modal-panel > p { margin: 0 0 0.8rem; }
+.pin-form { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.pin-form input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.6rem 0.9rem;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  background: #fff;
+}
+.pin-form input:focus { outline: 2px solid var(--gold); outline-offset: 1px; }
+.pin-form .field-error { flex-basis: 100%; }
+.visitor-list { list-style: none; margin: 0 0 0.8rem; padding: 0; max-height: 50vh; overflow-y: auto; }
+.visitor { display: flex; align-items: center; gap: 0.5rem; padding: 0.45rem 0.2rem; border-bottom: 1px solid var(--line); }
+.visitor-floor { flex: none; width: 1.7rem; text-align: center; border-radius: 8px; background: var(--mist); color: var(--brand); font-weight: 800; }
+.visitor-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.visitor-name small { color: var(--muted); }
+.modal-panel > .visitor-hint { color: var(--muted); font-size: 0.85rem; }
+.btn--small { padding: 0.3rem 0.7rem; font-size: 0.8rem; flex: none; }
+.btn--warn { color: #b3261e; }
+.link-btn { border: 0; padding: 0; background: none; color: var(--muted); font-size: 0.85rem; text-decoration: underline; cursor: pointer; }
+.splash-note { margin: 0; color: var(--muted); font-weight: 600; }
+.btn--whatsapp { text-decoration: none; white-space: nowrap; }
+.info-contact { display: inline-block; margin-top: 0.7rem; }
+
+/* ---------- guided tour ---------- */
+.visit-options { display: grid; gap: 0.6rem; margin-top: 0.8rem; }
+.visit-option {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fff;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.visit-option:hover { background: #f2f5e6; }
+.visit-option--on { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
+.visit-option strong { display: block; color: var(--brand); }
+.visit-option small { color: var(--muted); font-weight: 600; line-height: 1.35; }
+.visit-icon { font-size: 1.8rem; }
+.tour-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem; margin-top: 0.9rem; }
+.tour-count { color: var(--muted); font-weight: 800; }
+.tour-pill {
+  position: fixed;
+  z-index: 11;
+  left: 50%;
+  bottom: 1rem;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  max-width: calc(100vw - 1.6rem);
+  padding: 0.45rem 0.5rem 0.45rem 1rem;
+  border-radius: 999px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.tour-pill strong { color: var(--brand); }
+.tour-pill small { color: var(--muted); font-weight: 800; }
+/* The guest may still pause and type or walk: the hint moves above the pill. */
+.factory:has(.tour-pill) .hud-hint { bottom: 4.4rem; }
+@media (pointer: coarse), (max-width: 820px) {
+  /* Above the people and clear of the thumbs. */
+  .tour-pill { bottom: auto; top: calc(8rem + env(safe-area-inset-top)); width: max-content; border-radius: 18px; }
+}
+@media (max-width: 820px) {
+  .info-card.tour-card { top: calc(8rem + env(safe-area-inset-top)); bottom: auto; max-height: calc(100dvh - 17rem); overflow-y: auto; }
+}
+
+/* ---------- privacy & 3D trouble ---------- */
+.privacy-note { margin: 0; color: var(--muted); font-size: 0.82rem; line-height: 1.4; }
+.privacy-note .link-btn { font-size: inherit; }
+.link-btn--warn { color: #b3261e; }
+.modal--top { z-index: 60; }
+.privacy-list { margin: 0.8rem 0 0; padding-left: 1.1rem; display: grid; gap: 0.5rem; max-height: 60vh; overflow-y: auto; font-size: 0.92rem; line-height: 1.45; }
+.trouble { padding: 1.5rem; text-align: center; }
+.trouble h1 { margin: 0; font-size: 1.4rem; }
+.trouble .splash-note { max-width: 30rem; line-height: 1.5; }
+.trouble-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.6rem; }
+.btn--link { display: inline-flex; align-items: center; gap: 0.4rem; text-decoration: none; }
+/* The way in stays in view when the form is taller than the screen. */
+.creator-panel .actions { position: sticky; bottom: -1.4rem; z-index: 1; margin: auto -1.4rem -1.4rem; padding: 0.7rem 1.4rem 1rem; background: #fffdf7; border-radius: 0 0 var(--radius) var(--radius); }
+
+/* ---------- face scan ---------- */
+.scan { width: min(26rem, calc(100vw - 1.5rem)); }
+.scan-stage { position: relative; width: min(100%, 21rem, 56vh); aspect-ratio: 1; margin: 0 auto; }
+/* Mirrored like a real mirror; the pictures that are used are not. face/stage.ts cuts it to a square, then a circle. */
+.scan-stage video { position: absolute; inset: 7%; width: 86%; height: 86%; object-fit: cover; transform: scaleX(-1); clip-path: inset(2% round 34%); background: #dfe6cf; }
+.scan-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.scan-stage .loader { position: absolute; inset: 0; place-content: center; }
+.stage-pdf .loader { position: absolute; inset: 0; place-content: center; color: #fff; }
+.stage-pdf .loader-base { opacity: 0.45; }
+.scan-glyph { display: block; width: 7rem; margin: 0.2rem auto 0.6rem; fill: none; stroke: var(--brand); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.scan-glyph-ring, .scan-glyph-fill { stroke-width: 6; stroke-linecap: butt; stroke-dasharray: 0.45 0.55; opacity: 0.25; }
+.scan-glyph-fill { opacity: 1; stroke: #5c9a0e; clip-path: polygon(50% 50%, 15% 0, 85% 0); animation: scan-fill 4s linear infinite; transform-origin: 50% 50%; }
+.scan-glyph-head { fill: var(--mist); stroke: none; }
+.scan-glyph-face { animation: scan-look 4s linear infinite; }
+@keyframes scan-look {
+  0%, 100% { transform: translate(0, -7px); }
+  12.5% { transform: translate(5.6px, -5px); }
+  25% { transform: translate(8px, 0); }
+  37.5% { transform: translate(5.6px, 5px); }
+  50% { transform: translate(0, 7px); }
+  62.5% { transform: translate(-5.6px, 5px); }
+  75% { transform: translate(-8px, 0); }
+  87.5% { transform: translate(-5.6px, -5px); }
+}
+/* A quarter of the ring follows the face around. */
+@keyframes scan-fill { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes scan-text { from { opacity: 0; transform: translateY(5px); } }
+.scan-hint { min-height: 2.8em; margin: 0.6rem 0; text-align: center; text-wrap: balance; font-size: 1.05rem; font-weight: 800; animation: scan-text 0.25s ease-out; }
+@media (prefers-reduced-motion: reduce) { .scan-glyph-fill, .scan-glyph-face, .scan-hint { animation: none; } }
+.scan > .btn { display: block; margin: 0 auto; }
+.scan-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1rem; }
+.scan-row { display: flex; align-items: center; gap: 0.9rem; margin-bottom: 0.4rem; }

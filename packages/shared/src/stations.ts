@@ -469,8 +469,11 @@ export function elevatorZone(floor: FloorNumber): { x: number; z: number; r: num
   return { x: door.x, z: door.z + 1.4, r: ELEVATOR_ZONE_RADIUS };
 }
 
-export type PromptZone = { kind: "elevator"; x: number; z: number; r: number } | { kind: "station"; id: string; x: number; z: number; r: number } | { kind: "seat"; table: string; seat: number; x: number; z: number; r: number };
+export type PromptZone = { kind: "elevator"; x: number; z: number; r: number } | { kind: "station"; id: string; x: number; z: number; r: number } | { kind: "seat"; table: string; seat: number; x: number; z: number; r: number } | { kind: "door"; x: number; z: number; r: number };
 
-export function promptZones(floor: FloorNumber): PromptZone[] {
-  return [{ kind: "elevator", ...elevatorZone(floor) }, ...stationsOn(floor).map((s) => ({ kind: "station" as const, id: s.id, x: s.x, z: s.z, r: s.r })), ...seatZones(floor)];
+/** In front of the owner room's sliding door. */
+export const OWNER_DOOR_ZONE = { x: LAB.mezz.door.maxX + 0.7, z: (LAB.mezz.door.minZ + LAB.mezz.door.maxZ) / 2, r: 1.1 };
+
+export function promptZones(floor: FloorNumber, ownerAccess = false): PromptZone[] {
+  return [...(floor === 2 && !ownerAccess ? [{ kind: "door" as const, ...OWNER_DOOR_ZONE }] : []), { kind: "elevator", ...elevatorZone(floor) }, ...stationsOn(floor).map((s) => ({ kind: "station" as const, id: s.id, x: s.x, z: s.z, r: s.r })), ...seatZones(floor)];
 }

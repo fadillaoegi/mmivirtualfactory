@@ -6,6 +6,9 @@ import {
   CloseCode,
   ELEVATOR_ZONE_RADIUS,
   FLOOR_LAYOUTS,
+  OWNER_TABLE_ID,
+  inOwnerRoom,
+  layoutFor,
   FLOOR_NUMBERS,
   elevatorArrival,
   elevatorZone,
@@ -26,6 +29,7 @@ import {
   type Profile,
   type PublicPlayer,
   type ServerMessage,
+  type StaffGuest,
   type SnapshotRow,
   type Vec2,
   type SeatRef,
@@ -37,6 +41,7 @@ import {
   SLIDES_MAX_BYTES,
 } from "@mmivf/shared";
 import type { RawData, WebSocket } from "ws";
+import { Moderation } from "../moderation";
 
 export interface HubOptions {
   snapshotHz: number;
@@ -59,6 +64,8 @@ export interface HubOptions {
   clock: () => number;
   /** Monotonic clock for movement and rate limits (ms). */
   now: () => number;
+  /** Staff actions, for the server log. */
+  audit: (action: string, detail: Record<string, unknown>) => void;
 }
 
 export const DEFAULT_HUB_OPTIONS: HubOptions = {
@@ -75,9 +82,10 @@ export const DEFAULT_HUB_OPTIONS: HubOptions = {
   elevatorReach: ELEVATOR_ZONE_RADIUS + 1.2,
   clock: () => Date.now(),
   now: () => performance.now(),
+  audit: () => undefined,
 };
 
-export type AdmitResult = { ok: true } | { ok: false; status: 429 | 503 };
+export type AdmitResult = { ok: true } | { ok: false; status: 403 | 429 | 503 };
 
 /**
  * Cross-floor visibility: floor 2's atrium void overlooks the lobby, so floor-2 clients
@@ -102,6 +110,8 @@ interface Connection {
   invalid: number;
   alive: boolean;
   seat: SeatRef | null;
+  /** May enter the owner's room. Fixed for the connection, so an expiring grant never locks someone in. */
+  ownerAccess: boolean;
   /** Order in which guests sat down; the lowest at a table is its host. */
   seatedAt: number;
   media: { mic: boolean; cam: string | null; screen: string | null };
@@ -119,6 +129,12 @@ interface Presentation {
 
 export type SlidesUpload = { ok: true } | { ok: false; status: 403 | 415; error: string; message: ReturnType<typeof l> };
 
+/** A chat line with its author, who may have had several connection ids. */
+interface ChatEntry {
+  guestId: string;
+  msg: ChatMessage;
+}
+
 interface ChatBucket {
   tokens: number;
   at: number;
@@ -132,7 +148,7 @@ interface ChatBucket {
 export class PresenceHub {
   private readonly opts: HubOptions;
   private readonly conns = new Map<WebSocket, Connection>();
-  private readonly chat = new Map<FloorNumber, ChatMessage[]>(FLOOR_NUMBERS.map((f) => [f, []]));
+  private readonly chat = new Map<FloorNumber, ChatEntry[]>(FLOOR_NUMBERS.map((f) => [f, []]));
   private readonly chatBuckets = new Map<string, ChatBucket>();
   private snapshotTimer: NodeJS.Timeout | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
@@ -142,7 +158,10 @@ export class PresenceHub {
   /** Guests asking to present, per table meeting. */
   private readonly presentRequests = new Map<string, Map<Connection, PresentMode>>();
 
-  constructor(options: Partial<HubOptions> = {}) {
+  constructor(
+    options: Partial<HubOptions> = {},
+    private readonly moderation: Moderation = new Moderation(),
+  ) {
     this.opts = { ...DEFAULT_HUB_OPTIONS, ...options };
   }
 
@@ -167,6 +186,7 @@ export class PresenceHub {
   }
 
   canAdmit(guestId: string): AdmitResult {
+    if (this.moderation.isRemoved(guestId)) return { ok: false, status: 403 };
     if (this.conns.size >= this.opts.maxConnections) return { ok: false, status: 503 };
     let mine = 0;
     for (const c of this.conns.values()) if (c.guestId === guestId) mine += 1;
@@ -191,6 +211,7 @@ export class PresenceHub {
       tokensAt: now,
       invalid: 0,
       alive: true,
+      ownerAccess: this.moderation.hasOwnerAccess(guestId),
       seat: null,
       seatedAt: 0,
       media: { mic: false, cam: null, screen: null },
@@ -203,6 +224,7 @@ export class PresenceHub {
     ws.on("close", () => this.detach(conn));
     ws.on("error", () => ws.terminate());
     this.welcome(conn);
+    this.sendAccess(conn);
     this.broadcast(conn.floor, { t: "join", player: this.toPublic(conn) }, conn);
     this.broadcastCounts();
     this.refreshPeek(conn.floor);
@@ -217,9 +239,115 @@ export class PresenceHub {
       if (c.seat) this.sendCall(c.floor, c.seat.table);
       this.refreshPeek(c.floor);
     }
+    this.sendStaffGuests();
+  }
+
+  /** A guest entered a correct PIN: apply it to every tab they have open. */
+  refreshAccess(guestId: string): void {
+    for (const c of this.conns.values()) {
+      if (c.guestId !== guestId) continue;
+      c.ownerAccess = this.moderation.hasOwnerAccess(guestId);
+      this.sendAccess(c);
+    }
+    this.sendStaffGuests();
   }
 
   // ------------------------------------------------------------------ internals
+
+  private sendAccess(conn: Connection): void {
+    this.send(conn, { t: "access", owner: conn.ownerAccess, staff: this.moderation.isStaff(conn.guestId) });
+  }
+
+  /** Everyone in the building, for the staff panels. */
+  private sendStaffGuests(): void {
+    const staff = [...this.conns.values()].filter((c) => this.moderation.isStaff(c.guestId));
+    if (staff.length === 0) return;
+    const guests: StaffGuest[] = [...this.conns.values()].map((c) => ({
+      id: c.publicId,
+      name: c.profile.name,
+      floor: c.floor,
+      muted: this.moderation.isMuted(c.guestId),
+      staff: this.moderation.isStaff(c.guestId),
+    }));
+    const frame = JSON.stringify({ t: "staff_guests", guests } satisfies ServerMessage);
+    for (const c of staff) this.sendRaw(c, frame);
+  }
+
+  /** The guest a staff member wants to act on, or null after telling them why not. */
+  private staffTarget(conn: Connection, id: string): Connection | null {
+    if (!this.moderation.isStaff(conn.guestId)) {
+      // Staff mode may just have expired; tell the panel to close.
+      this.sendAccess(conn);
+      this.invalid(conn);
+      return null;
+    }
+    const target = [...this.conns.values()].find((c) => c.publicId === id);
+    if (!target) {
+      this.sendStaffGuests();
+      return null;
+    }
+    if (this.moderation.isStaff(target.guestId)) {
+      this.send(conn, { t: "error", code: "staff", message: l("Sesama pengelola tidak bisa dibisukan atau dikeluarkan.", "Fellow staff can't be muted or removed.") });
+      return null;
+    }
+    return target;
+  }
+
+  /** Muting stops floor and meeting chat and takes down what the guest wrote on any floor. */
+  private staffMute(conn: Connection, id: string, on: boolean): void {
+    const target = this.staffTarget(conn, id);
+    if (!target) return;
+    this.moderation.setMuted(target.guestId, on);
+    this.opts.audit(on ? "mute" : "unmute", { by: conn.guestId, guest: target.guestId, name: target.profile.name });
+    if (on) this.takeDownChat(target.guestId);
+    const message = on
+      ? l("Pengelola membisukan chat Anda.", "Staff muted your chat.")
+      : l("Anda bisa memakai chat lagi.", "You can use the chat again.");
+    for (const c of this.conns.values()) if (c.guestId === target.guestId) this.send(c, { t: "error", code: "muted", message });
+    this.sendStaffGuests();
+  }
+
+  /** Ends a guest's visit in every tab; they can not come back for a while. */
+  private staffRemove(conn: Connection, id: string): void {
+    const target = this.staffTarget(conn, id);
+    if (!target) return;
+    this.moderation.remove(target.guestId);
+    this.opts.audit("remove", { by: conn.guestId, guest: target.guestId, name: target.profile.name });
+    this.takeDownChat(target.guestId);
+    this.disconnect(target.guestId, CloseCode.Removed, "removed by staff");
+  }
+
+  /** A guest deleted their data: their chat lines and every open tab go too. */
+  forget(guestId: string): void {
+    this.takeDownChat(guestId);
+    this.chatBuckets.delete(guestId);
+    this.disconnect(guestId, CloseCode.Forgotten, "profile deleted");
+  }
+
+  private disconnect(guestId: string, code: number, reason: string): void {
+    for (const c of [...this.conns.values()]) {
+      if (c.guestId !== guestId) continue;
+      // Leave the world now rather than when the browser answers the close.
+      this.detach(c);
+      c.ws.close(code, reason);
+    }
+  }
+
+  private takeDownChat(guestId: string): void {
+    for (const [floor, history] of this.chat) {
+      const ids = history.filter((e) => e.guestId === guestId).map((e) => e.msg.id);
+      if (ids.length === 0) continue;
+      this.chat.set(floor, history.filter((e) => e.guestId !== guestId));
+      this.broadcast(floor, { t: "chat_removed", ids });
+    }
+  }
+
+  /** Tells a muted guest why nothing was sent. */
+  private refuseMuted(conn: Connection): boolean {
+    if (!this.moderation.isMuted(conn.guestId)) return false;
+    this.send(conn, { t: "error", code: "muted", message: l("Chat Anda sedang dibisukan pengelola.", "Staff have muted your chat.") });
+    return true;
+  }
 
   private detach(conn: Connection): void {
     if (!this.conns.delete(conn.ws)) return;
@@ -242,7 +370,7 @@ export class PresenceHub {
       epoch: conn.epoch,
       floor: conn.floor,
       players,
-      chat: this.chat.get(conn.floor) ?? [],
+      chat: (this.chat.get(conn.floor) ?? []).map((e) => e.msg),
       counts: this.counts(),
     });
     const watched = PEEK_WATCHES[conn.floor];
@@ -275,6 +403,8 @@ export class PresenceHub {
   }
 
   private onMessage(conn: Connection, data: RawData, isBinary: boolean): void {
+    // Frames still in flight from a guest who was just removed.
+    if (!this.conns.has(conn.ws)) return;
     if (!this.takeToken(conn)) {
       conn.ws.close(CloseCode.RateLimited, "rate limited");
       return;
@@ -288,7 +418,13 @@ export class PresenceHub {
         if (conn.seat) return;
         if (msg.e !== undefined && msg.e !== conn.epoch) return; // stale move from the previous floor
         const now = this.opts.now();
-        const result = resolveMove(conn.move, { x: msg.x, z: msg.z }, (now - conn.lastMoveAt) / 1000, FLOOR_LAYOUTS[conn.floor]);
+        const result = resolveMove(conn.move, { x: msg.x, z: msg.z }, (now - conn.lastMoveAt) / 1000, layoutFor(conn.floor, conn.ownerAccess));
+        if (!conn.ownerAccess && inOwnerRoom(conn.floor, result.pos)) {
+          // One long step could jump over the door or a wall; normal walking never gets here.
+          conn.lastMoveAt = now;
+          this.send(conn, { t: "correct", x: conn.move.pos.x, z: conn.move.pos.z });
+          return;
+        }
         conn.move = { pos: result.pos, budget: result.budget };
         conn.lastMoveAt = now;
         conn.ry = normalizeAngle(msg.ry);
@@ -321,6 +457,10 @@ export class PresenceHub {
         return this.presentStop(conn);
       case "present_page":
         return this.presentPage(conn, msg.page, msg.pages);
+      case "staff_mute":
+        return this.staffMute(conn, msg.id, msg.on);
+      case "staff_remove":
+        return this.staffRemove(conn, msg.id);
     }
   }
 
@@ -334,6 +474,10 @@ export class PresenceHub {
     if (conn.seat) {
       if (conn.seat.table === ref.table && conn.seat.seat === ref.seat) return;
       return this.seatError(conn, l("Berdiri dulu untuk pindah kursi.", "Stand up before changing chairs."));
+    }
+    // Checked on its own: the chairs are within reach through the room's wall.
+    if (conn.floor === 2 && ref.table === OWNER_TABLE_ID && !conn.ownerAccess) {
+      return this.seatError(conn, l("Ruang owner terkunci.", "The owner's room is locked."));
     }
     if (Math.hypot(conn.move.pos.x - found.seat.x, conn.move.pos.z - found.seat.z) > SEAT_REACH) {
       return this.seatError(conn, l("Dekati kursinya dulu.", "Walk up to the chair first."));
@@ -616,6 +760,7 @@ export class PresenceHub {
       this.send(conn, { t: "error", code: "call_chat", message: l("Duduk di meja meeting dulu untuk memakai chat meeting.", "Sit at a meeting table to use the meeting chat.") });
       return;
     }
+    if (this.refuseMuted(conn)) return;
     const text = validateChat(raw);
     if (!text.ok) {
       this.send(conn, { t: "error", code: "chat_invalid", message: text.message });
@@ -628,6 +773,7 @@ export class PresenceHub {
   }
 
   private onChat(conn: Connection, raw: string): void {
+    if (this.refuseMuted(conn)) return;
     const text = validateChat(raw);
     if (!text.ok) {
       this.send(conn, { t: "error", code: "chat_invalid", message: text.message });
@@ -635,8 +781,8 @@ export class PresenceHub {
     }
     if (!this.takeChatToken(conn)) return;
     const msg: ChatMessage = { id: String(++this.chatSeq), from: conn.publicId, name: conn.profile.name, text: text.value, at: this.opts.clock() };
-    const history = this.chat.get(conn.floor) as ChatMessage[];
-    history.push(msg);
+    const history = this.chat.get(conn.floor) as ChatEntry[];
+    history.push({ guestId: conn.guestId, msg });
     if (history.length > CHAT_HISTORY) history.splice(0, history.length - CHAT_HISTORY);
     this.broadcast(conn.floor, { t: "chat", msg });
   }
@@ -665,6 +811,8 @@ export class PresenceHub {
     const msg: ServerMessage = { t: "counts", counts: this.counts() };
     const frame = JSON.stringify(msg);
     for (const c of this.conns.values()) this.sendRaw(c, frame);
+    // Every arrival, departure and floor change passes here.
+    this.sendStaffGuests();
   }
 
   private toPublic(c: Connection): PublicPlayer {

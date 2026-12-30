@@ -5,11 +5,22 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#2e4600" />
     <meta name="description" content="MMI Avatar: jelajahi pabrik kosmetik Mash Moshem Indonesia dalam 3D bersama tamu lain secara realtime." />
+    <!-- The server makes these addresses absolute (http/static.ts). -->
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="id_ID" />
+    <meta property="og:title" content="Kunjungan Pabrik Virtual · PT Mash Moshem Indonesia" />
+    <meta property="og:description" content="Jelajahi pabrik kosmetik dalam 3D langsung dari browser, sendiri atau dengan pemandu." />
+    <meta property="og:url" content="/" />
+    <meta property="og:image" content="/share.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="/mmi-logo.png" type="image/png" />
     <title>MMI Avatar</title>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Shown until the app has loaded; same markup as src/ui/Loader.tsx. -->
+    <div id="root"><div class="splash"><div class="loader" role="status"><span class="loader-mark"><img class="loader-base" src="/mmi-logo.png" alt="" width="104" height="104" /><span class="loader-fill"><img src="/mmi-logo.png" alt="" width="104" height="104" /></span><span class="loader-ring"></span></span></div></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

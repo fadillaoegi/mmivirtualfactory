@@ -1,5 +1,8 @@
 /**
- * Preview switch for the realistic look (photographic characters and materials): add `?realistic`
- * to the address. Without it the app is unchanged, and none of the extra files are downloaded.
+ * The realistic look (photographic characters and materials) is what guests see. `?classic` in the
+ * address switches to the original low-poly look, which downloads far less and suits weak devices.
  */
-export const REALISTIC = typeof location !== "undefined" && new URLSearchParams(location.search).has("realistic");
+export const REALISTIC = typeof location !== "undefined" && !new URLSearchParams(location.search).has("classic");
+
+/** The same page in the light look. */
+export const CLASSIC_URL = "/?classic";

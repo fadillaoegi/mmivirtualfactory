@@ -1,6 +1,7 @@
-import { l, parseProfileInput, type IceServer } from "@mmivf/shared";
+import { l, parseProfileInput, type FaceScanMode, type IceServer } from "@mmivf/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Guest, GuestRepository } from "../db/guests";
+import type { Moderation } from "../moderation";
 import type { PresenceHub } from "../realtime/hub";
 import { RateLimiter } from "./rate-limit";
 import { turnCredentials, type TurnConfig } from "./turn";
@@ -27,6 +28,10 @@ export interface RouteDeps {
   resolveGuest: GuestResolver;
   voiceIceServers: IceServer[];
   turn: TurnConfig | null;
+  whatsapp: string | null;
+  guestRetentionDays: number;
+  faceScan: FaceScanMode;
+  moderation: Moderation;
   now?: () => number;
 }
 
@@ -46,9 +51,13 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
 
   app.get("/api/health", async () => ({ ok: true }));
 
+  /** Public contact details; nothing here is secret. */
+  app.get("/api/info", async () => ({ whatsapp: deps.whatsapp, retentionDays: deps.guestRetentionDays, faceScan: deps.faceScan }));
+
   app.get("/api/voice", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
-    if (!(await deps.resolveGuest(request))) return reply.code(401).send({ error: "unauthorized" });
+    const guest = await deps.resolveGuest(request);
+    if (!guest || deps.moderation.isRemoved(guest.id)) return reply.code(401).send({ error: "unauthorized" });
     // TURN credentials (if configured) are only given to checked-in guests, and expire.
     if (!deps.turn) return { iceServers: deps.voiceIceServers };
     return { iceServers: [...deps.voiceIceServers, turnCredentials(deps.turn, (deps.now ?? Date.now)())], ttl: deps.turn.ttlSeconds };
@@ -57,7 +66,25 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.get("/api/me", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     const guest = await deps.resolveGuest(request);
+    if (guest && deps.moderation.isRemoved(guest.id)) return { guest: null, removed: true };
+    if (guest) deps.moderation.saw(guest.id, request.ip);
     return { guest: guest ? { name: guest.name, look: guest.look } : null };
+  });
+
+  /** "Delete my data": the profile goes and every tab leaves the building. */
+  app.delete("/api/me", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const guest = await deps.resolveGuest(request);
+    // A guest staff sent away keeps the record that keeps them out; it expires like any other.
+    if (guest && deps.moderation.isRemoved(guest.id)) return reply.code(403).send({ error: "removed", message: l("Kunjungan Anda diakhiri oleh pengelola. Coba lagi nanti.", "Staff ended your visit. Try again later.") });
+    if (guest) {
+      await deps.guests.delete(guest.id);
+      deps.hub.forget(guest.id);
+      deps.moderation.forget(guest.id);
+    }
+    const { maxAge: _, ...cookie } = sessionCookieOptions(deps.production);
+    reply.clearCookie(cookieName, cookie);
+    return reply.code(204).send();
   });
 
   app.put("/api/me", { bodyLimit: 4096 }, async (request, reply) => {
@@ -68,6 +95,10 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     const input = parseProfileInput(request.body);
     if (!input.ok) return reply.code(400).send({ error: "invalid_profile", field: input.field, message: input.message });
     const existing = await deps.resolveGuest(request);
+    // A known guest behind the same address keeps working; only the removed one and new check-ins wait.
+    if (existing ? deps.moderation.isRemoved(existing.id) : deps.moderation.isAddressRemoved(request.ip)) {
+      return reply.code(403).send({ error: "removed", message: l("Kunjungan Anda diakhiri oleh pengelola. Coba lagi nanti.", "Staff ended your visit. Try again later.") });
+    }
     let guest: Guest;
     if (existing) {
       guest = await deps.guests.updateProfile(existing.id, input.value);
@@ -76,6 +107,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
       guest = await deps.guests.create(hashSessionToken(token), input.value);
       reply.setCookie(cookieName, token, sessionCookieOptions(deps.production));
     }
+    deps.moderation.saw(guest.id, request.ip);
     deps.hub.updateProfile(guest.id, { name: guest.name, look: guest.look });
     return { guest: { name: guest.name, look: guest.look } };
   });
